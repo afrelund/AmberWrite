@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+books/
+*.amber.json
+*.amber.json.bak
+.env
+.env.*
+*.gguf
+*.part

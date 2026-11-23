@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amberbook"
+version = "0.3.0"
+description = "AMBERWRITE — classic terminal atmosphere, modern book writing"
+requires-python = ">=3.11"
+dependencies = ["textual>=8.2.8,<8.3", "markdown-it-py>=3,<5", "httpx>=0.28,<1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff"]
+
+[project.scripts]
+amberbook = "amberbook.__main__:main"
+amberwrite = "amberbook.__main__:main"
+
+[tool.setuptools.package-data]
+amberbook = ["*.tcss"]
+
+[tool.setuptools.packages.find]
+include = ["amberbook*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
