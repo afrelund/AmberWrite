@@ -1,10 +1,14 @@
 """Compact WordPerfect-inspired pull-down menus."""
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, ListItem, ListView
+
+MENU_ACCESS_KEYS = ("f", "e", "o", "c", "v", "t", "h")
 
 MENUS = [
     (
@@ -13,6 +17,8 @@ MENUS = [
             ("New book", "Ctrl+N", "new"),
             ("Open book…", "Ctrl+O", "open"),
             ("Save", "Ctrl+S", "save"),
+            ("Save As…", "Ctrl+Shift+S", "save_as"),
+            ("Version history…", "", "history"),
             ("Book title / author…", "F2", "metadata"),
             ("Export Markdown + HTML", "Ctrl+E", "export"),
             ("Save and quit", "Ctrl+Q", "quit"),
@@ -27,6 +33,8 @@ MENUS = [
             ("Copy", "Ctrl+C", "copy"),
             ("Paste", "Ctrl+V", "paste"),
             ("Select all", "", "select_all"),
+            ("Find…", "Ctrl+F", "find"),
+            ("Find and replace…", "Ctrl+H", "replace"),
         ],
     ),
     (
@@ -45,10 +53,11 @@ MENUS = [
         "Chapters",
         [
             ("Add chapter…", "Ctrl+J", "add_chapter"),
-            ("Rename chapter…", "F3", "rename"),
-            ("Delete chapter…", "F4", "delete"),
-            ("Move chapter up", "Alt+Up", "move_up"),
-            ("Move chapter down", "Alt+Down", "move_down"),
+            ("Add subsection…", "Ctrl+Shift+J", "add_subsection"),
+            ("Rename selected…", "F3", "rename"),
+            ("Delete selected…", "F4", "delete"),
+            ("Move selected up", "Alt+Up", "move_up"),
+            ("Move selected down", "Alt+Down", "move_down"),
         ],
     ),
     (
@@ -59,6 +68,8 @@ MENUS = [
             ("Styled preview / Edit", "F5", "preview"),
             ("Book width…", "", "book_width"),
             ("Writing companion", "F12", "companion"),
+            ("Terminal font…", "", "terminal_font"),
+            ("Editor word suggestions on/off", "", "toggle_autocomplete"),
         ],
     ),
     (
@@ -69,6 +80,8 @@ MENUS = [
             ("Thesaurus…", "F9", "thesaurus"),
             ("Writing companion", "F12", "companion"),
             ("Jan settings…", "", "jan_settings"),
+            ("AI backend…", "", "ai_backend"),
+            ("Active AI settings…", "", "ai_settings"),
         ],
     ),
     (
@@ -81,10 +94,20 @@ MENUS = [
 ]
 
 
+def menu_label(index: int, show_access_key: bool = False) -> Text:
+    title = MENUS[index][0]
+    label = Text(title)
+    if show_access_key:
+        position = title.casefold().index(MENU_ACCESS_KEYS[index])
+        label.stylize("underline", position, position + 1)
+    return label
+
+
 class Menu(ModalScreen[str | None]):
     BINDINGS = [
         ("escape", "cancel", "Close"),
-        ("f10", "cancel", "Close"),
+        Binding("f10", "cancel", "Close", key_display="F10"),
+        Binding("left_alt,right_alt,alt", "cancel", show=False),
         ("left", "previous", "Previous menu"),
         ("right", "next", "Next menu"),
         ("alt+f", "choose(0)", "File"),
@@ -102,8 +125,10 @@ class Menu(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="popup-menubar"):
-            for index, (title, _) in enumerate(MENUS):
-                yield Button(title, id=f"popup-menu-{index}", classes="menu-button")
+            for index, _ in enumerate(MENUS):
+                yield Button(
+                    menu_label(index, True), id=f"popup-menu-{index}", classes="menu-button"
+                )
         with Vertical(id="dropdown"):
             yield ListView(id="menu-items")
 

@@ -26,12 +26,14 @@ def preferences_path() -> Path:
 
 
 def load_preferences() -> dict:
-    preferences = {"show_page": True, "book_width": DEFAULT_WIDTH}
+    preferences = {"show_page": True, "book_width": DEFAULT_WIDTH, "editor_autocomplete": True}
     try:
         value = json.loads(preferences_path().read_text(encoding="utf-8"))
         if isinstance(value, dict):
             if isinstance(value.get("show_page"), bool):
                 preferences["show_page"] = value["show_page"]
+            if isinstance(value.get("editor_autocomplete"), bool):
+                preferences["editor_autocomplete"] = value["editor_autocomplete"]
             if isinstance(value.get("book_width"), str) and value["book_width"] in BOOK_WIDTHS:
                 preferences["book_width"] = value["book_width"]
     except (OSError, ValueError):
@@ -39,9 +41,13 @@ def load_preferences() -> dict:
     return preferences
 
 
-def save_preferences(show_page: bool, book_width: str | None = None) -> None:
+def save_preferences(
+    show_page: bool, book_width: str | None = None, *, editor_autocomplete: bool | None = None
+) -> None:
     preferences = load_preferences()
     preferences["show_page"] = show_page
+    if editor_autocomplete is not None:
+        preferences["editor_autocomplete"] = editor_autocomplete
     if book_width is not None:
         if book_width not in BOOK_WIDTHS:
             raise ValueError("Unknown book-width preset.")

@@ -1,9 +1,10 @@
+from textual.widgets import ListView
+from textual.widgets.text_area import Selection
+
 from amberbook.app import Amberbook
 from amberbook.book import Book
 from amberbook.menus import Menu
 from amberbook.preferences import load_preferences
-from textual.widgets import ListView
-from textual.widgets.text_area import Selection
 
 
 async def test_keyboard_menu_alignment_and_selection(tmp_path):

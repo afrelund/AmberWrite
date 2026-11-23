@@ -4,7 +4,9 @@ from unittest.mock import patch
 from urllib.error import URLError
 
 import pytest
+
 from amberbook.book import Book, render_html, word_count
+from amberbook.formatting import legacy_text
 from amberbook.tools import check_spelling, fetch_json, lookup
 
 
@@ -68,7 +70,9 @@ def test_save_failure_preserves_original(tmp_path):
 
 def test_exports_and_count():
     book = Book(title="<script>title</script>", author="A & B")
-    book.chapters[0].text = "**Bold** *italic* ==underlined==\n\n<script>alert(1)</script>"
+    book.chapters[0].text, book.chapters[0].format_spans = legacy_text(
+        "**Bold** *italic* ==underlined==\n\n<script>alert(1)</script>"
+    )
     book.add_chapter("Second").text = "Don't stop writing."
     html = book.html()
     assert "<strong>Bold</strong>" in html
@@ -141,13 +145,13 @@ def test_legacy_migration_and_aligned_exports(tmp_path):
     assert book.chapters[0].alignments == ["left", "left", "left"]
     book.chapters[0].alignments = ["center", "right", "justify"]
     book.save(path)
-    assert json.loads(path.read_text())["version"] == 2
+    assert json.loads(path.read_text())["version"] == 3
     assert json.loads(path.with_name(path.name + ".bak").read_text()) == original
     loaded, _ = Book.load(path)
     assert loaded.chapters[0].alignments == ["center", "right", "justify"]
-    assert 'style="text-align:center"' in loaded.html()
-    assert 'style="text-align:right"' in loaded.html()
-    assert 'style="text-align:justify"' in loaded.html()
+    assert 'style="text-align:center;' in loaded.html()
+    assert 'style="text-align:right;' in loaded.html()
+    assert 'style="text-align:justify;' in loaded.html()
     assert "center" not in loaded.markdown()
     assert "<br" in render_html("First\nSecond")
     data = asdict(loaded)

@@ -1,16 +1,29 @@
+/* Amber phosphor CRT palette; writing remains true black. */
+$crt-black: #000000;
+$crt-base: #0c0800;
+$crt-panel: #140d00;
+$crt-raised: #1c1200;
+$crt-bar: #251800;
+$crt-title-bar: #352300;
+$crt-amber: #ffb000;
+$crt-bright: #ffd17a;
+$crt-muted: #c58b32;
+$crt-border: #8c5e18;
+$crt-selection: #5c3d0a;
+
 Screen {
-    background: #120f09;
-    color: #ffbf40;
+    background: $crt-base;
+    color: $crt-amber;
 }
 #masthead {
     height: 1;
-    background: #261c0d;
-    color: #ffd070;
+    background: $crt-title-bar;
+    color: $crt-bright;
     text-style: bold;
 }
 #menubar, .popup-menubar {
     height: 1;
-    background: #332511;
+    background: $crt-bar;
 }
 .popup-menubar { offset: 0 1; }
 .menu-button {
@@ -19,63 +32,65 @@ Screen {
     height: 1;
     padding: 0 1;
     margin: 0;
-    color: #ffbf40;
-    background: #332511;
+    color: $crt-amber;
+    background: $crt-bar;
     border: none;
 }
 .menu-button:hover, .menu-button:focus, .menu-button.active-menu {
-    background: #ffbf40;
-    color: #000000;
+    background: $crt-amber;
+    color: $crt-black;
 }
 #workspace { height: 1fr; }
 #sidebar {
     width: 25;
     min-width: 18;
     padding: 1;
-    border-right: solid #806020;
-    background: #191309;
+    border-right: solid $crt-border;
+    background: $crt-panel;
 }
-.section-label { color: #ffbf40; text-style: bold; margin-bottom: 1; }
-#chapters { height: 1fr; background: #191309; }
-ListItem { padding: 1 0; color: #ffbf40; background: transparent; }
+.section-label { color: $crt-amber; text-style: bold; margin-bottom: 1; }
+#chapters { height: 1fr; background: $crt-panel; }
+#chapters .subsection-item { height: auto; min-height: 1; padding: 0 0 0 1; }
+ListItem { padding: 1 0; color: $crt-amber; background: transparent; }
 ListView:focus > ListItem.-highlight, ListItem.-highlight {
-    background: #ffbf40;
-    color: #000000;
+    background: $crt-amber;
+    color: $crt-black;
 }
 ListItem Label { width: 1fr; }
-#chapter-hint { height: 3; color: #c59332; margin-top: 1; }
+#chapter-hint { height: 3; color: $crt-muted; margin-top: 1; }
 #writing { width: 1fr; }
 Button {
-    background: #221900;
-    color: #ffbf40;
+    background: $crt-raised;
+    color: $crt-amber;
     border: none;
     min-width: 8;
     margin-right: 1;
 }
-Button:hover, Button:focus { background: #ffbf40; color: #000000; }
-Button.-primary { background: #ffbf40; color: #000000; }
-Button.-error { background: #682e20; color: #ffe0ac; }
+Button:hover, Button:focus { background: $crt-amber; color: $crt-black; }
+Button.-primary { background: $crt-amber; color: $crt-black; }
+Button.-error { background: $crt-selection; color: $crt-bright; text-style: bold; }
 #page {
     width: 1fr;
     height: 1fr;
     margin: 0;
     padding: 0 1;
-    border: solid #806020;
-    background: #000000;
+    border: solid $crt-border;
+    background: $crt-black;
     align-horizontal: center;
 }
 #page.no-page { border: none; padding: 0; }
 #chapter-heading {
     height: 1;
+    max-width: 100%;
     content-align: center middle;
-    color: #ffbf40;
+    color: $crt-amber;
     text-style: bold;
 }
 #page.no-page #chapter-heading { display: none; }
 #editor {
     height: 1fr;
-    background: #000000;
-    color: #ffbf40;
+    background: $crt-black;
+    color: $crt-amber;
     border: none;
     padding: 0;
     max-width: 100%;
@@ -83,79 +98,157 @@ Button.-error { background: #682e20; color: #ffe0ac; }
     scrollbar-size: 1 1;
 }
 #editor:focus { border: none; }
-#editor > .text-area--cursor { background: #ffbf40; color: #000000; }
-#editor > .text-area--selection { background: #805b10; color: #ffe0a0; }
-#editor > .text-area--cursor-line { background: #000000; }
+#editor > .text-area--cursor { background: $crt-bright; color: $crt-black; }
+#editor > .text-area--selection { background: $crt-selection; color: $crt-bright; }
+#editor > .text-area--cursor-line { background: $crt-black; }
+#completions {
+    display: none;
+    position: absolute;
+    overlay: screen;
+    constrain: inside inside;
+    width: 36;
+    height: 8;
+    border: solid $crt-border !important;
+    background: $crt-raised;
+    color: $crt-amber;
+    padding: 0 1;
+    scrollbar-size: 1 1;
+}
+#completions > .option-list--option-highlighted {
+    background: $crt-amber;
+    color: $crt-black;
+    text-style: bold;
+}
 #preview-scroll {
     height: 1fr;
     max-width: 100%;
     scrollbar-gutter: stable;
     scrollbar-size: 1 1;
     padding-right: 1;
-    background: #000000;
+    background: $crt-black;
 }
-#preview { color: #ffbf40; padding: 0; }
-#status { height: 1; background: #261c0d; color: #dca738; }
-Footer { background: #332511; color: #ffbf40; }
-Footer > .footer--key { background: #67491c; color: #ffd070; text-style: bold; }
-ModalScreen { align: center middle; background: #000000 65%; }
+#preview { color: $crt-amber; padding: 0; }
+#status { height: 1; background: $crt-bar; color: $crt-muted; }
+Footer { background: $crt-bar; color: $crt-amber; }
+Footer > .footer--key { background: $crt-selection; color: $crt-bright; text-style: bold; }
+ModalScreen { align: center middle; background: $crt-black 65%; }
 .dialog, .reader-dialog {
     width: 76;
     max-width: 95%;
     height: auto;
     max-height: 90%;
     padding: 1 2;
-    background: #241b0e;
-    border: solid #ffbf40;
-    color: #ffbf40;
+    background: $crt-raised;
+    border: solid $crt-amber;
+    color: $crt-amber;
 }
 .reader-dialog { height: 85%; }
 .reader-dialog VerticalScroll { height: 1fr; margin-bottom: 1; }
 .dialog Label { margin-bottom: 1; width: 1fr; }
 Input {
-    background: #171109;
-    color: #ffbf40;
-    border: tall #806020;
+    background: $crt-panel;
+    color: $crt-amber;
+    border: tall $crt-border;
     margin-bottom: 1;
 }
-Input:focus { border: tall #ffbf40; }
+Input:focus { border: tall $crt-amber; }
 .buttons { height: 3; align-horizontal: right; margin-top: 1; }
 #misspellings { height: 1fr; min-height: 3; }
 #suggestions { height: auto; max-height: 5; margin: 1 0; }
-Menu { align: left top; background: #000000 20%; }
+#spelling-status { height: auto; max-height: 3; color: $crt-muted; }
+#misspellings ListItem { height: 1; padding: 0; }
+#word-tools {
+    display: none;
+    width: 44;
+    height: 1fr;
+    padding: 1;
+    border-left: solid $crt-border;
+    background: $crt-raised;
+    color: $crt-amber;
+    overflow-y: auto;
+}
+.word-controls { height: 1; }
+.word-controls Label { width: 1fr; height: 1; margin: 0; }
+.word-controls Button { height: 1; width: auto; min-width: 5; padding: 0 1; margin: 0; }
+#word-tools Tabs { height: 3; }
+#word-privacy, #word-status { height: auto; color: $crt-muted; margin: 1 0; }
+#word-query {
+    width: 100%;
+    height: 3;
+    margin: 1 0;
+    padding: 0;
+    text-align: left;
+}
+#word-suggestions {
+    display: none;
+    height: 6;
+    border: solid $crt-border !important;
+    padding: 0;
+    color: $crt-amber;
+    background: $crt-panel;
+    scrollbar-size: 1 1;
+}
+#word-suggestions > .option-list--option-highlighted {
+    background: $crt-amber;
+    color: $crt-black;
+    text-style: bold;
+}
+#word-privacy { max-height: 2; margin: 0; }
+#word-status { max-height: 3; margin: 0; }
+#word-search { height: 1; }
+#word-results-scroll { height: 1fr; min-height: 2; }
+#word-results { height: auto; color: $crt-amber; }
+Menu { align: left top; background: $crt-black 20%; }
 #dropdown {
     layer: overlay;
     width: 46;
     max-width: 100%;
     height: auto;
     max-height: 85%;
-    background: #241b0e;
-    border: solid #ffbf40;
+    background: $crt-raised;
+    border: solid $crt-amber;
     padding: 0 1;
 }
-#menu-items { height: auto; max-height: 20; background: #241b0e; }
+#menu-items { height: auto; max-height: 20; background: $crt-raised; }
 #menu-items ListItem { padding: 0 1; height: 1; }
-#width-presets { height: 8; margin: 1 0; background: #191309; }
+#width-presets { height: 8; margin: 1 0; background: $crt-panel; }
 #width-presets ListItem { height: 1; padding: 0; }
 #companion {
     display: none;
     width: 44;
     height: 1fr;
     padding: 1;
-    border-left: solid #806020;
-    background: #241b0e;
-    color: #ffbf40;
+    border-left: solid $crt-border;
+    background: $crt-raised;
+    color: $crt-amber;
 }
 #companion .section-label { height: 1; margin-bottom: 0; }
 .ai-controls { height: 1; }
 .ai-controls Button { width: auto; min-width: 5; height: 1; padding: 0 1; margin-right: 1; }
-#ai-privacy { height: auto; max-height: 3; color: #c59332; }
+#ai-privacy { height: auto; max-height: 5; color: $crt-muted; }
 #ai-scroll { height: 1fr; min-height: 2; margin: 1 0; }
-#ai-transcript { height: auto; color: #ffbf40; }
-#ai-web { height: 1; padding: 0; background: #241b0e; color: #ffbf40; border: none; }
+#ai-transcript { height: auto; color: $crt-amber; }
+#ai-web { height: 1; padding: 0; background: $crt-raised; color: $crt-amber; border: none; }
 #ai-question { height: 3; margin-bottom: 0; }
-#ai-status { height: auto; max-height: 4; color: #dfb25a; }
-#ai-attachment { height: 4; background: #191309; color: #dca738; border: solid #806020; }
+#ai-status { height: auto; max-height: 4; color: $crt-muted; }
+#ai-attachment { height: 4; background: $crt-panel; color: $crt-muted; border: solid $crt-border; }
 #jan-settings { max-height: 95%; }
-#jan-connection-status { height: auto; max-height: 4; color: #dfb25a; }
+#jan-connection-status { height: auto; max-height: 4; color: $crt-muted; }
 #jan-settings Select { margin: 1 0; }
+#backend-options { height: 5; margin: 1 0; background: $crt-panel; }
+#backend-options ListItem { height: 1; padding: 0; }
+#puter-settings { max-height: 95%; overflow-y: auto; }
+#puter-settings Select { margin: 1 0; }
+#puter-consent { height: auto; min-height: 3; color: $crt-bright; background: $crt-raised; }
+#puter-status { height: auto; max-height: 4; margin-top: 1; color: $crt-muted; }
+#terminal-settings { max-height: 95%; overflow-y: auto; }
+#terminal-font-suggestions, #terminal-font-status { height: auto; margin-bottom: 1; }
+#history-list { height: 1fr; min-height: 3; background: $crt-panel; }
+#history-list ListItem { height: 1; padding: 0; }
+#history-preview { height: 2fr; background: $crt-black; color: $crt-amber; }
+#history-status, #find-status { height: auto; max-height: 4; color: $crt-muted; }
+#find-results { height: 1fr; min-height: 3; background: $crt-panel; }
+#find-results ListItem { height: auto; padding: 0; }
+#find-options { height: 3; }
+#find-options Checkbox { width: 1fr; background: $crt-raised; color: $crt-amber; }
+#find-dialog, #history-dialog { overflow-y: auto; }

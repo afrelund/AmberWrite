@@ -2,12 +2,13 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from textual.widgets import Checkbox, Input, Select, Static
+from textual.widgets.text_area import Selection
+
 from amberbook.app import Amberbook
 from amberbook.book import Book
 from amberbook.companion import Companion, JanSettings
 from amberbook.jan import JanConfig, JanError
-from textual.widgets import Checkbox, Input, Select, Static
-from textual.widgets.text_area import Selection
 
 
 @pytest.fixture

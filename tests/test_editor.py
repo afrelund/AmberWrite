@@ -1,8 +1,9 @@
 import pytest
+from textual.widgets.text_area import Selection
+
 from amberbook.app import Amberbook
 from amberbook.book import Book
 from amberbook.editor import AlignedTextArea, line_layout
-from textual.widgets.text_area import Selection
 
 
 @pytest.fixture

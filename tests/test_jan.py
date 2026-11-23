@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
+
 from amberbook.jan import (
     MAX_ATTACHMENT,
     JanClient,

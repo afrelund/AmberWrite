@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "amberbook"
-version = "0.3.0"
+version = "0.5.0"
 description = "AMBERWRITE — classic terminal atmosphere, modern book writing"
 requires-python = ">=3.11"
 dependencies = ["textual>=8.2.8,<8.3", "markdown-it-py>=3,<5", "httpx>=0.28,<1"]
@@ -17,7 +17,7 @@ amberbook = "amberbook.__main__:main"
 amberwrite = "amberbook.__main__:main"
 
 [tool.setuptools.package-data]
-amberbook = ["*.tcss"]
+amberbook = ["*.tcss", "*.cjs"]
 
 [tool.setuptools.packages.find]
 include = ["amberbook*"]

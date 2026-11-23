@@ -1,34 +1,59 @@
 """Amber terminal writing studio."""
 
 import asyncio
-import re
 from pathlib import Path
 
 from rich.console import Group
-from rich.markdown import Markdown
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.content import Content
 from textual.screen import ModalScreen
-from textual.widgets import Button, Footer, Input, Label, ListItem, ListView, Static, TextArea
+from textual.widgets import (
+    Button,
+    Footer,
+    Input,
+    Label,
+    ListItem,
+    ListView,
+    Static,
+    TextArea,
+)
 from textual.widgets.text_area import Selection
 
-from .book import Book, atomic_write, markdown_parser, word_count
+from .autocomplete import Autocomplete, CompletionPopup, load_word_index
+from .book import Book, atomic_write, word_count
 from .companion import Companion, JanSettings
+from .crt_theme import amber_crt_theme
 from .editor import AlignedTextArea
-from .menus import MENUS, Menu
+from .formatting import location_at, slice_spans
+from .history import HistoryStore
+from .history_ui import HistoryBrowser
+from .jan import JanError
+from .menus import MENU_ACCESS_KEYS, MENUS, Menu, menu_label
 from .preferences import BOOK_WIDTHS, load_preferences, save_preferences
-from .tools import check_spelling, lookup
+from .proofreading import WORD, proofread
+from .puter_settings import BackendSettings, PuterSettings
+from .search import replace_all
+from .search_ui import FindReplace
+from .terminal_settings import TerminalSettings
+from .tools import check_spelling
+from .word_tools import WordTools
 
 HELP = """AMBERWRITE — CLASSIC TERMINAL, MODERN WRITING
 
 MENUS AND DISPLAY
 F10          Open menus; arrows navigate, Enter selects, Escape closes
+Alt          Reveal underlined menu access letters (when the terminal reports Alt alone)
+Then F/E/O/C/V/T/H selects File/Edit/Format/Chapters/View/Tools/Help.
+Alt again or Escape cancels the access-letter display without editing text.
 Alt+F/E/O/C/V/T/H  File/Edit/Format/Chapters/View/Tools/Help
+The bottom row is clickable keyboard help, not manuscript content.
 F11          Show / hide page outline (remembered)
 View → Book width…  Choose a book-like text width, or Full width
+View → Terminal font…  Set the whole-app Kitty font for the next launch
 Widths are approximate guides; they do not change export page size.
 Ctrl+L       Align paragraph left
 Ctrl+R       Align paragraph center
@@ -42,6 +67,7 @@ HTML export preserves alignment; plain Markdown does not.
 
 BOOKS
 Ctrl+S       Save (also autosaves every 3 seconds)
+Ctrl+Shift+S Save As — create a separate book and continue editing the copy
 Ctrl+O       Open a book by file path
 Ctrl+N       Create a new book
 F2           Edit book title / author
@@ -50,32 +76,56 @@ Ctrl+Q       Save and quit (stays open if saving fails)
 
 CHAPTERS
 Click a chapter in the sidebar to edit it.
+Page Up/Down Previous / next chapter (stops at the first/last chapter)
 Ctrl+J       Add chapter
-F3           Rename current chapter
-F4           Delete chapter, with confirmation
-Alt+Up/Down  Move current chapter
+Ctrl+Shift+J Add a subsection beneath the current chapter
+F3           Rename selected chapter/subsection
+F4           Delete selection, with confirmation and a safety snapshot
+Alt+Up/Down  Move selection among sibling chapters/subsections
 F6           Show / hide chapter sidebar
 
 WRITING
 Select text with Shift+arrows or the mouse, then:
-Ctrl+B       Bold: **text**
-Ctrl+I       Italic: *text* (Alt+I also works)
-Ctrl+U       Underline: ==text==
-With no selection, inserts markers and places the cursor inside.
+Ctrl+B       Toggle live bold
+Ctrl+I       Toggle live italic (Alt+I also works)
+Ctrl+U       Toggle live underline
+With no selection, toggles formatting for newly typed text.
+The status bar shows active B/I/U styles. No codes occupy the prose.
+Ctrl+F       Find in this chapter or the whole book
+Ctrl+H       Find and replace, with case / whole-word options
+File → Version history…  Preview/restore a dated snapshot
+Replace all and restoring first create a safety snapshot.
+Undo a single replacement with Ctrl+Z; use history for whole-book Replace all.
 F5           Toggle styled preview / editor
 Ctrl+Z       Undo     Ctrl+Y: redo
 Tab          Move between controls
+Word suggestions: Up/Down browse, Tab accepts, Escape hides; Enter is still a newline.
+View → Editor word suggestions on/off (remembered).
 
 WORD TOOLS
+Live spelling: red words after a short pause; F7 offers corrections/ignore.
+Basic offline grammar: red underlining (limited rules, not a full grammar engine).
+The word at the typing cursor is left unmarked until you finish it.
 F7           Check this chapter's spelling (offline, US English)
-F8           Dictionary definition
-F9           Thesaurus synonyms
-Select a word first, or enter it in the lookup dialog.
+Replace changes one selected occurrence; Replace all changes that word in the chapter.
+The spelling manager stays open; select another occurrence to keep correcting.
+F8           Open right-side Dictionary
+F9           Open right-side Thesaurus
+Select a word first to prefill the panel, or enter one there.
+Typing two letters shows offline suggestions; Up/Down browse, Tab or click chooses.
+View → Editor word suggestions on/off controls the manuscript popup only.
+Search/Enter performs the lookup; typing alone never sends a word.
+Click back in the manuscript to write with results alongside it.
+Escape/Close returns from the panel to writing.
+If a word list is open, Escape hides the list first.
 Online lookups send only the entered word to Free Dictionary API
 or Datamuse. No manuscript text is uploaded.
 
 WRITING COMPANION
-F12          Open / close Jan chat (Escape returns to writing)
+F12          Open / close AI chat (Escape returns to writing)
+Backend      Choose Jan local or optional Puter cloud
+Puter Settings requires browser sign-in, a model and explicit cloud consent.
+Puter sends chat/attached writing to cloud providers; allowance/charges apply.
 Tools → Jan settings…  Discover and select your local Jan model
 Start Jan's Local API Server first. No cloud AI key is required.
 Enter sends the question. Stop cancels the request, not Jan itself.
@@ -86,10 +136,15 @@ Select a LOCAL model in Jan to keep inference on your computer.
 Chat is kept in memory and cleared when opening a different book.
 
 FILES AND RECOVERY
-Books use .amber.json files. Previous saved versions live in .bak.
+Books use .amber.json files (version 3; version 4 for books with subsections).
+Subsections have their own text/formatting and appear indented in the sidebar.
+Version 4 books require this release; do not open them in an older app.
+The first upgrade to version 4 protects the old file in .pre-v4.bak.
+Older books are converted on opening; .pre-v3.bak protects the original on save.
+The rotating .bak is the previous save. .history/ holds up to 50 dated snapshots.
+Changed saved states are snapshotted about every five minutes.
 If a file is damaged, Amberbook tries the backup and warns you.
-Only one Amberbook instance runs at a time. Underline uses ==
-convention; plain Markdown readers may display these markers.
+Only one AMBERWRITE instance runs at a time.
 Page width is visual only, not exact printed pagination.
 
 Escape closes dialogs. F1 opens this guide.
@@ -174,16 +229,17 @@ class BookWidth(ModalScreen[str | None]):
 class Confirm(ModalScreen[bool]):
     BINDINGS = [("escape", "cancel", "Cancel")]
 
-    def __init__(self, message: str):
+    def __init__(self, message: str, action_label="Delete"):
         super().__init__()
         self.message = message
+        self.action_label = action_label
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label(self.message, markup=False)
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel", variant="primary")
-                yield Button("Delete", id="delete", variant="error")
+                yield Button(self.action_label, id="delete", variant="error")
 
     @on(Button.Pressed)
     def pressed(self, event: Button.Pressed) -> None:
@@ -211,108 +267,175 @@ class Reader(ModalScreen):
         self.dismiss()
 
 
-class Spelling(ModalScreen[tuple[str, str, bool] | None]):
+class Spelling(ModalScreen):
     BINDINGS = [("escape", "cancel", "Close")]
 
-    def __init__(self, mistakes: dict[str, list[str]]):
+    def __init__(self, mistakes: dict[str, list[str]], writer):
         super().__init__()
         self.mistakes = mistakes
-        self.word = next(iter(mistakes))
+        self.writer = writer
+        self.occurrences = []
+        self.selected_index = 0
+        self.word = ""
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="reader-dialog"):
-            yield Label("SPELL CHECK — select a word", classes="section-label")
-            yield ListView(
-                *[ListItem(Label(word, markup=False), name=word) for word in self.mistakes],
-                id="misspellings",
-            )
+            yield Label("SPELLING MANAGER — select an occurrence", classes="section-label")
+            yield ListView(id="misspellings")
             yield Static("", id="suggestions", markup=False)
             yield Input(placeholder="Replacement word", id="replacement")
+            yield Static("", id="spelling-status", markup=False)
             with Horizontal(classes="buttons"):
-                yield Button("Replace all", id="replace", variant="primary")
+                yield Button("Replace", id="replace", variant="primary")
+                yield Button("Replace all", id="replace-all")
                 yield Button("Ignore word", id="ignore")
                 yield Button("Close", id="close")
 
-    def on_mount(self) -> None:
-        self.show_suggestions()
+    async def on_mount(self) -> None:
+        await self.refresh_occurrences()
+
+    async def refresh_occurrences(self):
+        known = {word.replace("’", "'").casefold(): word for word in self.mistakes}
+        ignored = {word.replace("’", "'").casefold() for word in self.writer.book.ignored_words}
+        text = self.writer.editor.text
+        self.occurrences = [
+            (known[normalized], match.start(), match.end())
+            for match in WORD.finditer(text)
+            if (normalized := match[0].replace("’", "'").casefold()) in known
+            and normalized not in ignored
+        ]
+        listing = self.query_one("#misspellings", ListView)
+        await listing.clear()
+        await listing.extend(
+            [
+                ListItem(
+                    Label(
+                        f"{text[start:end]}  ·  "
+                        + text[max(0, start - 18) : min(len(text), end + 24)].replace("\n", " "),
+                        markup=False,
+                    ),
+                    name=str(index),
+                )
+                for index, (_, start, end) in enumerate(self.occurrences)
+            ]
+        )
+        has_words = bool(self.occurrences)
+        for selector in ("#replace", "#replace-all", "#ignore", "#replacement"):
+            self.query_one(selector).disabled = not has_words
+        if has_words:
+            self.selected_index = min(self.selected_index, len(self.occurrences) - 1)
+            listing.index = self.selected_index
+            self.word = self.occurrences[self.selected_index][0]
+            self.show_suggestions()
+        else:
+            self.word = ""
+            self.query_one("#suggestions", Static).update("No remaining spelling errors.")
+            self.query_one("#replacement", Input).value = ""
+        self.query_one("#spelling-status", Static).update(
+            f"{len(self.occurrences)} occurrence(s) remaining. Select another word or Close."
+        )
 
     def show_suggestions(self) -> None:
         suggestions = self.mistakes[self.word]
         self.query_one("#suggestions", Static).update(
             f"{self.word}: " + (", ".join(suggestions) or "No suggestions")
         )
-        self.query_one(Input).value = suggestions[0] if suggestions else self.word
+        self.query_one("#replacement", Input).value = suggestions[0] if suggestions else self.word
 
-    @on(ListView.Highlighted)
+    @on(ListView.Highlighted, "#misspellings")
     def highlighted(self, event: ListView.Highlighted) -> None:
-        if event.item:
-            self.word = event.item.name
+        if event.item and event.item in self.query_one("#misspellings").children:
+            index = int(event.item.name)
+            if not 0 <= index < len(self.occurrences):
+                return
+            self.selected_index = index
+            self.word = self.occurrences[index][0]
             self.show_suggestions()
 
     @on(Button.Pressed)
-    def pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "replace":
-            replacement = self.query_one(Input).value.strip()
-            if replacement:
-                self.dismiss((self.word, replacement, False))
-        elif event.button.id == "ignore":
-            self.dismiss((self.word, "", True))
-        else:
-            self.dismiss(None)
+    async def pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        action = event.button.id
+        if action == "close":
+            self.action_cancel()
+            return
+        if not self.occurrences:
+            return
+        if action == "ignore":
+            self.writer.book.ignored_words.append(self.word)
+            self.writer.dirty = True
+        elif action in ("replace", "replace-all"):
+            replacement = self.query_one("#replacement", Input).value
+            selected = self.occurrences[self.selected_index]
+            occurrences = (
+                [item for item in self.occurrences if item[0].casefold() == self.word.casefold()]
+                if action == "replace-all"
+                else [selected]
+            )
+            if all(
+                self.writer.editor.text[start:end] == replacement for _, start, end in occurrences
+            ):
+                self.query_one("#spelling-status", Static).update("Enter a different replacement.")
+                return
+            for _, start, end in reversed(occurrences):
+                text = self.writer.editor.text
+                self.writer.editor.replace(
+                    replacement,
+                    location_at(text, start),
+                    location_at(text, end),
+                    maintain_selection_offset=False,
+                )
+            self.writer.capture()
+        self.writer.update_status()
+        if self.writer.showing_preview:
+            self.writer.update_preview()
+        await self.refresh_occurrences()
+        self.recheck()
+
+    @work(exclusive=True, group="manager-spelling")
+    async def recheck(self):
+        text = self.writer.editor.text
+        try:
+            mistakes = await asyncio.to_thread(
+                check_spelling, text, self.writer.book.ignored_words.copy()
+            )
+        except Exception as error:
+            if self.is_mounted:
+                self.query_one("#spelling-status", Static).update(f"Recheck failed: {error}")
+            return
+        if self.is_mounted and text == self.writer.editor.text:
+            self.mistakes = mistakes
+            await self.refresh_occurrences()
 
     def action_cancel(self) -> None:
         self.dismiss(None)
 
 
-def preview(text: str, alignments=None, justify: str = "left") -> Group:
-    """Use CommonMark for normal formatting and an inline rule for underline."""
-    if alignments:
-        from .book import Chapter
-
-        chapter = Chapter(text=text, alignments=alignments)
-        return Group(*(preview(block, justify=mode) for mode, block in chapter.aligned_blocks()))
-    parser = markdown_parser()
-    rich_justify = "full" if justify == "justify" else justify
-
-    # Rich Markdown does not render arbitrary custom inline tokens. Render
-    # paragraphs containing underline as Rich text, keeping other blocks Markdown.
-    blocks = []
-    for paragraph in re.split(r"\n\s*\n", text):
-        if "==" not in paragraph:
-            markdown = Markdown(paragraph, justify=rich_justify)
-            for token in markdown.parsed:
-                for inline in token.children or []:
-                    if inline.type == "softbreak":
-                        inline.type = "hardbreak"
-            blocks.append(markdown)
-            continue
-        rich = Text(justify=rich_justify)
-        tokens = parser.parseInline(paragraph)[0].children or []
-        styles = []
-        for token in tokens:
-            if token.type in ("strong_open", "em_open", "underline_open"):
-                styles.append(
-                    {"strong_open": "bold", "em_open": "italic", "underline_open": "underline"}[
-                        token.type
-                    ]
-                )
-            elif token.type in ("strong_close", "em_close", "underline_close"):
-                if styles:
-                    styles.pop()
-            elif token.type in ("softbreak", "hardbreak"):
-                rich.append("\n")
-            elif token.type in ("text", "code_inline", "html_inline"):
-                rich.append(token.content, " ".join(styles))
-        blocks.extend([rich, Text("")])
-    return Group(*blocks)
+def preview(text: str, alignments=None, format_spans=None) -> Group:
+    """Render the same plain text and style metadata used by the live editor."""
+    paragraphs = []
+    offset = 0
+    modes = alignments or []
+    for row, line in enumerate(text.split("\n")):
+        rendered = Text(line or " ")
+        for span in slice_spans(format_spans or [], offset, offset + len(line)):
+            rendered.stylize(" ".join(span.styles), span.start, span.end)
+        mode = modes[row] if row < len(modes) else "left"
+        rendered.justify = "full" if mode == "justify" else mode
+        paragraphs.append(rendered)
+        offset += len(line) + 1
+    return Group(*paragraphs)
 
 
 class Amberbook(App):
     TITLE = "AMBERWRITE"
     CSS_PATH = "style.tcss"
     BINDINGS = [
-        Binding("f12", "companion", "AI chat", priority=True),
-        Binding("f10", "menu(0)", "Menu", priority=True),
+        Binding("ctrl+f", "find", "Find", priority=True),
+        Binding("ctrl+h", "replace", show=False, priority=True),
+        Binding("f12", "companion", "AI chat", key_display="F12", priority=True),
+        Binding("f10", "menu(0)", "Menu", key_display="F10", priority=True),
+        Binding("left_alt,right_alt,alt", "menu_access", show=False, priority=True),
         Binding("alt+f", "menu(0)", show=False, priority=True),
         Binding("alt+e", "menu(1)", show=False, priority=True),
         Binding("alt+o", "menu(2)", show=False, priority=True),
@@ -326,12 +449,14 @@ class Amberbook(App):
         Binding("alt+r", "align('right')", show=False, priority=True),
         Binding("alt+j", "align('justify')", show=False, priority=True),
         Binding("ctrl+s", "save", "Save", priority=True),
+        Binding("ctrl+shift+s", "save_as", show=False, priority=True),
         Binding("ctrl+j", "add_chapter", "Chapter", priority=True),
-        Binding("f5", "preview", "Preview", priority=True),
-        Binding("f7", "spell", "Spelling", priority=True),
-        Binding("f8", "dictionary", "Dictionary", priority=True),
-        Binding("f9", "thesaurus", "Thesaurus", priority=True),
-        Binding("f1", "help", "Help", priority=True),
+        Binding("ctrl+shift+j", "add_subsection", show=False, priority=True),
+        Binding("f5", "preview", "Preview", key_display="F5", priority=True),
+        Binding("f7", "spell", "Spelling", key_display="F7", priority=True),
+        Binding("f8", "dictionary", "Dictionary", key_display="F8", priority=True),
+        Binding("f9", "thesaurus", "Thesaurus", key_display="F9", priority=True),
+        Binding("f1", "help", "Help", key_display="F1", priority=True),
         Binding("ctrl+q", "quit", "Quit", priority=True),
         Binding("ctrl+b", "bold", show=False, priority=True),
         Binding("ctrl+i", "italic", show=False, priority=True),
@@ -346,31 +471,68 @@ class Amberbook(App):
         Binding("f6", "sidebar", show=False, priority=True),
         Binding("alt+up", "move_up", show=False, priority=True),
         Binding("alt+down", "move_down", show=False, priority=True),
+        Binding("pageup", "chapter_step(-1)", show=False, priority=True),
+        Binding("pagedown", "chapter_step(1)", show=False, priority=True),
     ]
 
-    def __init__(self, path: Path, book: Book, recovered: bool = False):
+    def __init__(self, path: Path, book: Book, recovered: bool = False, startup_notice=None):
         super().__init__()
+        self.register_theme(amber_crt_theme())
         self.path = path
         self.book = book
         self.chapter_id = book.chapters[0].id
         self.dirty = not path.exists() or recovered
         self.recovered = recovered
+        self.startup_notice = startup_notice
         self.showing_preview = False
         preferences = load_preferences()
         self.show_page = preferences["show_page"]
         self.book_width = preferences["book_width"]
+        self.editor_autocomplete = preferences["editor_autocomplete"]
         self.companion_open = False
+        self.word_tools_open = False
+        self.menu_access_active = False
+        self.history_store = HistoryStore(path)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if self.is_mounted and not self.query("#editor"):
+            return False
         if len(self.screen_stack) > 1 and action not in ("save", "quit"):
             return False
+        if action == "chapter_step" and self.is_mounted:
+            if not any(
+                self.query_one(selector).has_focus_within
+                for selector in ("#editor", "#preview-scroll", "#chapters")
+            ):
+                return False
+        if self.is_mounted and self.word_tools_open:
+            if self.query_one(WordTools).has_focus_within and action not in (
+                "save",
+                "save_as",
+                "quit",
+                "dictionary",
+                "thesaurus",
+                "companion",
+                "menu",
+                "help",
+                "toggle_autocomplete",
+                "menu_access",
+            ):
+                return False
         if self.is_mounted and self.companion_open:
             panel = self.query_one(Companion)
             if panel.has_focus_within and action not in (
                 "save",
+                "save_as",
                 "quit",
                 "companion",
+                "dictionary",
+                "thesaurus",
                 "jan_settings",
+                "ai_settings",
+                "ai_backend",
+                "toggle_autocomplete",
+                "menu_access",
                 "menu",
                 "help",
             ):
@@ -379,7 +541,7 @@ class Amberbook(App):
 
     @property
     def chapter(self):
-        return next(ch for ch in self.book.chapters if ch.id == self.chapter_id)
+        return self.book.get_section(self.chapter_id)
 
     @property
     def editor(self) -> AlignedTextArea:
@@ -388,13 +550,14 @@ class Amberbook(App):
     def compose(self) -> ComposeResult:
         yield Static("", id="masthead", markup=False)
         with Horizontal(id="menubar"):
-            for index, (title, _) in enumerate(MENUS):
-                yield Button(title, id=f"menu-{index}", classes="menu-button")
+            for index, _ in enumerate(MENUS):
+                yield Button(menu_label(index), id=f"menu-{index}", classes="menu-button")
         with Horizontal(id="workspace"):
             with Vertical(id="sidebar"):
                 yield Label("MANUSCRIPT", classes="section-label")
                 yield ListView(id="chapters")
                 yield Button("+ Chapter", id="add")
+                yield Button("+ Subsection", id="add-subsection")
                 yield Static("F3 rename · F4 delete\nAlt+↑/↓ reorder", id="chapter-hint")
             with Vertical(id="writing"):
                 with Container(id="page"):
@@ -402,6 +565,7 @@ class Amberbook(App):
                     yield AlignedTextArea(
                         self.chapter.text,
                         alignments=self.chapter.alignments,
+                        format_spans=self.chapter.format_spans,
                         id="editor",
                         soft_wrap=True,
                         show_line_numbers=False,
@@ -411,13 +575,16 @@ class Amberbook(App):
                     with VerticalScroll(id="preview-scroll"):
                         yield Static("", id="preview")
             yield Companion()
+            yield WordTools()
         yield Static("", id="status", markup=False)
         yield Footer()
+        yield CompletionPopup()
 
     async def on_mount(self) -> None:
-        self.theme = "textual-dark"
+        self.theme = "amber-crt"
         self.query_one("#preview-scroll").display = False
         self.query_one(Companion).display = False
+        self.query_one(WordTools).display = False
         await self.refresh_chapters()
         self.update_status()
         self.query_one(Companion).scope = (str(self.path), self.chapter_id)
@@ -426,14 +593,53 @@ class Amberbook(App):
         self.adapt_layout(self.size.width)
         self.query_one("#page").set_class(not self.show_page, "no-page")
         self.apply_book_width()
+        self.editor.autocomplete = Autocomplete(self.editor, self.query_one(CompletionPopup))
+        self.editor.autocomplete.enabled = self.editor_autocomplete
+        self.load_completion_dictionary()
+        self.live_proofreading()
         if self.recovered:
             self.notify("Recovered previous save from .bak. Check your manuscript.", timeout=12)
+        if self.startup_notice:
+            self.notify(self.startup_notice, severity="warning", timeout=12)
+        if self.path.exists():
+            self.snapshot_book("Opened", force=True)
 
     def adapt_layout(self, width: int) -> None:
-        narrow_chat = self.companion_open and width < 95
-        self.query_one("#sidebar").display = width >= (120 if self.companion_open else 95)
-        self.query_one("#writing").display = not narrow_chat
-        self.query_one(Companion).styles.width = "1fr" if narrow_chat else 44
+        side_open = self.companion_open or self.word_tools_open
+        narrow_panel = side_open and width < 95
+        self.query_one("#sidebar").display = width >= (120 if side_open else 95)
+        self.query_one("#writing").display = not narrow_panel
+        for panel in (self.query_one(Companion), self.query_one(WordTools)):
+            panel.styles.width = "1fr" if narrow_panel else 44
+
+    @work(exclusive=True, group="completion-dictionary")
+    async def load_completion_dictionary(self):
+        index = await asyncio.to_thread(load_word_index)
+        if self.query("#editor") and self.editor.is_mounted:
+            autocomplete = self.editor.autocomplete
+            autocomplete.index = index
+            self.query_one(WordTools).word_index = index
+            self.query_one(WordTools).refresh_suggestions()
+            if autocomplete.active:
+                autocomplete.refresh()
+
+    def action_toggle_autocomplete(self):
+        self.set_editor_autocomplete(not self.editor_autocomplete)
+
+    def set_editor_autocomplete(self, enabled):
+        if enabled == self.editor_autocomplete:
+            return
+        self.editor_autocomplete = enabled
+        self.editor.autocomplete.enabled = enabled
+        if not enabled:
+            self.editor.autocomplete.dismiss()
+        try:
+            save_preferences(self.show_page, self.book_width, editor_autocomplete=enabled)
+        except OSError as error:
+            self.notify(
+                f"Could not remember word suggestions preference: {error}", severity="warning"
+            )
+        self.notify("Editor word suggestions " + ("enabled." if enabled else "disabled."))
 
     def on_resize(self, event) -> None:
         if self.query("#sidebar"):
@@ -442,27 +648,55 @@ class Amberbook(App):
     async def refresh_chapters(self) -> None:
         listing = self.query_one("#chapters", ListView)
         await listing.clear()
-        await listing.extend(
-            [
-                ListItem(Label(f"{i + 1:02}  {ch.title}", markup=False), name=ch.id)
-                for i, ch in enumerate(self.book.chapters)
-            ]
-        )
+        items = []
+        for i, chapter in enumerate(self.book.chapters, 1):
+            items.append(ListItem(Label(f"{i:02}  {chapter.title}", markup=False), name=chapter.id))
+            items.extend(
+                ListItem(
+                    Label(f"  {i}.{j}  {section.title}", markup=False),
+                    name=section.id,
+                    classes="subsection-item",
+                )
+                for j, section in enumerate(chapter.subsections, 1)
+            )
+        await listing.extend(items)
         listing.index = next(
-            i for i, ch in enumerate(self.book.chapters) if ch.id == self.chapter_id
+            i
+            for i, section in enumerate(self.book.iter_sections())
+            if section.id == self.chapter_id
         )
         self.query_one(Companion).scope = (str(self.path), self.chapter_id)
         self.update_status()
 
     def update_status(self) -> None:
+        if any(
+            not self.query(selector)
+            for selector in (
+                "#masthead",
+                "#editor",
+                "#chapter-heading",
+                "#status",
+            )
+        ):
+            return
         self.query_one("#masthead", Static).update(
             f"  AMBERWRITE  /  {self.book.title}"
             + (f"  —  {self.book.author}" if self.book.author else "")
         )
-        self.query_one("#chapter-heading", Static).update(self.chapter.title.upper())
+        parent = self.book.chapter_for(self.chapter_id)
+        is_subsection = parent.id != self.chapter_id
+        title = f"{parent.title} / {self.chapter.title}" if is_subsection else parent.title
+        self.query_one("#chapter-heading", Static).update(title.upper())
+        chapter_words = sum(word_count(section.text) for section in (parent, *parent.subsections))
         self.query_one("#status", Static).update(
-            f"  {word_count(self.chapter.text):,} chapter words  ·  "
+            (
+                f"  {word_count(self.chapter.text):,} subsection words  ·  "
+                if is_subsection
+                else "  "
+            )
+            + f"{chapter_words:,} chapter words  ·  "
             f"{self.book.words:,} book words  ·  "
+            f"{''.join(label for style, label in [('bold', 'B'), ('italic', 'I'), ('underline', 'U')] if style in self.editor.typing_styles) or 'Plain'}  ·  "
             f"{self.editor.alignments[min(self.editor.cursor_location[0], len(self.editor.alignments) - 1)].upper()}  ·  "
             f"{'Page' if self.show_page else 'Canvas'}  ·  "
             f"{'Full width' if self.book_width == 'full' else self.book_width + ' guide'}  ·  "
@@ -470,12 +704,16 @@ class Amberbook(App):
         )
 
     def capture(self) -> None:
+        if not self.query("#editor"):
+            return
         if (
             self.editor.text != self.chapter.text
             or self.editor.alignments != self.chapter.alignments
+            or self.editor.format_spans != self.chapter.format_spans
         ):
             self.chapter.text = self.editor.text
             self.chapter.alignments = self.editor.alignments.copy()
+            self.chapter.format_spans = self.editor.format_spans.copy()
             self.dirty = True
 
     @on(TextArea.Changed, "#editor")
@@ -483,18 +721,77 @@ class Amberbook(App):
         self.capture()
         self.update_status()
 
+    def proofreading_key(self):
+        if not self.query("#editor"):
+            return None
+        return (
+            id(self.book),
+            self.chapter_id,
+            self.editor.proofreading_revision,
+            self.editor.text,
+            tuple(self.book.ignored_words),
+        )
+
+    @work(exclusive=True, group="live-proofreading")
+    async def live_proofreading(self):
+        """One serial worker: debounce typing and never apply outdated results."""
+        observed = None
+        checked = None
+        changed_at = 0.0
+        warned = False
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(0.2)
+            key = self.proofreading_key()
+            if key is None:
+                return
+            if key != observed:
+                observed = key
+                changed_at = loop.time()
+                self.editor.set_proofreading(())
+            if key == checked or loop.time() - changed_at < 0.6:
+                continue
+            result = await asyncio.to_thread(proofread, key[3], key[4])
+            if key != self.proofreading_key():
+                continue
+            checked = key
+            self.editor.set_proofreading(result.issues)
+            if result.spelling_error and not warned:
+                warned = True
+                self.notify(
+                    "Live spelling unavailable. Check Aspell with F7. "
+                    "Basic grammar checks remain active.",
+                    severity="warning",
+                    timeout=8,
+                )
+
     @on(ListView.Selected, "#chapters")
     def select_chapter(self, event: ListView.Selected) -> None:
+        self.open_chapter(event.item.name)
+
+    def open_chapter(self, chapter_id: str) -> None:
         self.capture()
         self.query_one(Companion).remove_attachment()
-        self.chapter_id = event.item.name
+        self.chapter_id = chapter_id
+        self.query_one("#chapters", ListView).index = next(
+            i for i, section in enumerate(self.book.iter_sections()) if section.id == chapter_id
+        )
         self.query_one(Companion).scope = (str(self.path), self.chapter_id)
-        self.editor.load_chapter(self.chapter.text, self.chapter.alignments)
+        self.editor.load_chapter(
+            self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+        )
         self.update_status()
         if self.showing_preview:
             self.update_preview()
         else:
             self.editor.focus()
+
+    def action_chapter_step(self, direction: int) -> None:
+        parent_id = self.book.chapter_for(self.chapter_id).id
+        index = next(i for i, chapter in enumerate(self.book.chapters) if chapter.id == parent_id)
+        target = index + direction
+        if 0 <= target < len(self.book.chapters):
+            self.open_chapter(self.book.chapters[target].id)
 
     @on(Button.Pressed)
     def button(self, event: Button.Pressed) -> None:
@@ -503,6 +800,7 @@ class Amberbook(App):
             return
         actions = {
             "add": self.action_add_chapter,
+            "add-subsection": self.action_add_subsection,
         }
         if event.button.id in actions:
             actions[event.button.id]()
@@ -512,6 +810,7 @@ class Amberbook(App):
         try:
             if self.dirty:
                 self.book.save(self.path)
+                self.snapshot_book("Autosave")
             self.dirty = False
             self.update_status()
             return True
@@ -520,12 +819,161 @@ class Amberbook(App):
             return False
 
     def autosave(self) -> None:
-        if self.dirty:
+        if self.dirty and self.query("#editor") and self.query("#masthead"):
             self.save_book()
+
+    def snapshot_book(self, reason, *, force=False, mandatory=False):
+        self.capture()
+        try:
+            self.history_store.take(self.book, reason, force=force)
+            return True
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.notify(
+                f"Snapshot failed: {error}"
+                + (" Operation cancelled." if mandatory else " Your normal book save is separate."),
+                severity="error" if mandatory else "warning",
+                timeout=10,
+            )
+            return False
+
+    def action_history(self):
+        self.capture()
+
+        def selected(revision):
+            if revision is None:
+                return
+
+            def restored(confirmed):
+                if not confirmed:
+                    return
+                try:
+                    _, restored_book = self.history_store.read(revision.path)
+                except (OSError, ValueError, KeyError, TypeError):
+                    self.notify("Snapshot is no longer readable; book unchanged.", severity="error")
+                    return
+                if not self.snapshot_book("Before restore", force=True, mandatory=True):
+                    return
+                self.switch_book(self.path, restored_book)
+                self.dirty = True
+                if self.save_book():
+                    self.snapshot_book("Restored revision", force=True)
+                    self.notify("Book restored. The previous state is in Version history.")
+
+            self.push_screen(
+                Confirm(
+                    "Restore this snapshot? This replaces the entire book after a safety snapshot.",
+                    "Restore",
+                ),
+                restored,
+            )
+
+        self.push_screen(HistoryBrowser(self.history_store), selected)
+
+    def action_find(self):
+        self.capture()
+        self.push_screen(FindReplace(self, Confirm))
+
+    def action_replace(self):
+        self.capture()
+        self.push_screen(FindReplace(self, Confirm, replacing=True))
+
+    def show_search_match(self, match):
+        self.capture()
+        if match.chapter_id != self.chapter_id:
+            self.chapter_id = match.chapter_id
+            self.editor.load_chapter(
+                self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+            )
+            self.query_one(Companion).remove_attachment()
+            self.query_one(Companion).scope = (str(self.path), self.chapter_id)
+            self.run_worker(self.refresh_chapters())
+        self.showing_preview = False
+        self.editor.display = True
+        self.query_one("#preview-scroll").display = False
+        self.editor.selection = Selection(
+            location_at(self.editor.text, match.start), location_at(self.editor.text, match.end)
+        )
+        self.editor.scroll_cursor_visible(center=True)
+        self.update_status()
+
+    def replace_search_match(self, match, replacement):
+        self.capture()
+        chapter = self.book.get_section(match.chapter_id)
+        if chapter.text[match.start : match.end] != match.text:
+            self.notify("Match changed; find again.", severity="warning")
+            return
+        self.show_search_match(match)
+        self.editor.replace(
+            replacement,
+            location_at(self.editor.text, match.start),
+            location_at(self.editor.text, match.end),
+            maintain_selection_offset=False,
+        )
+        self.capture()
+        self.update_status()
+
+    def replace_search_all(self, matches, replacement):
+        self.capture()
+        try:
+            updated, changed = replace_all(self.book, matches, replacement)
+        except ValueError:
+            self.notify("Matches changed; find again.", severity="warning")
+            return None
+        if not changed:
+            return 0
+        if not self.snapshot_book("Before replace all", force=True, mandatory=True):
+            return None
+        self.book = updated
+        self.editor.load_chapter(
+            self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+        )
+        self.dirty = True
+        self.run_worker(self.refresh_chapters())
+        self.update_status()
+        return changed
 
     def action_save(self) -> None:
         if self.save_book():
             self.notify("Manuscript saved.")
+
+    def action_save_as(self) -> None:
+        stem = self.path.name.removesuffix(".amber.json")
+        suggested = self.path.with_name(stem + "-copy.amber.json")
+        self.push_screen(
+            Prompt(
+                "Save As — new book file path (existing files are not overwritten)", str(suggested)
+            ),
+            self.save_as,
+        )
+
+    def save_as(self, value: str | None) -> None:
+        if value is None:
+            return
+        self.capture()
+        try:
+            if not value.strip():
+                raise ValueError("Enter a new book file path.")
+            path = Path(value.strip()).expanduser().absolute()
+            if path.is_dir():
+                raise ValueError("Enter a file name, not a directory.")
+            if not path.name.endswith(".amber.json"):
+                path = path.with_name(path.name + ".amber.json")
+            if path.resolve() == self.path.resolve():
+                raise ValueError("Use Save for the current book, or choose a new name.")
+            self.book.save(path, overwrite=False)
+        except (OSError, ValueError, RuntimeError) as error:
+            self.notify(f"Save As failed: {error}", severity="error", timeout=10)
+            return
+        # Keep the current editor, chapter, cursor and undo history intact.
+        self.path = path
+        self.history_store = HistoryStore(path)
+        self.dirty = False
+        panel = self.query_one(Companion)
+        panel.clear()
+        panel.scope = (str(path), self.chapter_id)
+        self.update_status()
+        self.snapshot_book("Save As", force=True)
+        self.notify(f"Saved as {path}. Future saves use this copy.", timeout=8)
 
     def action_quit(self) -> None:
         if self.save_book():
@@ -547,6 +995,24 @@ class Amberbook(App):
 
         self.push_screen(Prompt("New chapter title"), added)
 
+    def action_add_subsection(self) -> None:
+        parent_id = self.book.chapter_for(self.chapter_id).id
+
+        def added(title):
+            if title is not None:
+                self.capture()
+                section = self.book.add_subsection(parent_id, title)
+                self.chapter_id = section.id
+                self.editor.load_chapter("", section.alignments)
+                self.dirty = True
+                self.run_worker(self.refresh_chapters())
+                if self.showing_preview:
+                    self.update_preview()
+                else:
+                    self.editor.focus()
+
+        self.push_screen(Prompt("New subsection title"), added)
+
     def action_rename(self) -> None:
         def renamed(title):
             if title and title.strip():
@@ -554,27 +1020,42 @@ class Amberbook(App):
                 self.dirty = True
                 self.run_worker(self.refresh_chapters())
 
-        self.push_screen(Prompt("Rename chapter", self.chapter.title), renamed)
+        kind = (
+            "subsection"
+            if self.book.chapter_for(self.chapter_id).id != self.chapter_id
+            else "chapter"
+        )
+        self.push_screen(Prompt(f"Rename {kind}", self.chapter.title), renamed)
 
     def action_delete(self) -> None:
-        if len(self.book.chapters) == 1:
+        parent = self.book.chapter_for(self.chapter_id)
+        is_subsection = parent.id != self.chapter_id
+        kind = "subsection" if is_subsection else "chapter"
+        if not is_subsection and len(self.book.chapters) == 1:
             self.notify("Keep at least one chapter.", severity="warning")
             return
 
         def deleted(confirmed):
             if confirmed:
-                self.book.delete_chapter(self.chapter_id)
-                self.chapter_id = self.book.chapters[0].id
-                self.editor.load_chapter(self.chapter.text, self.chapter.alignments)
+                if not self.snapshot_book(f"Before {kind} deletion", force=True, mandatory=True):
+                    return
+                self.book.delete_section(self.chapter_id)
+                self.chapter_id = parent.id if is_subsection else self.book.chapters[0].id
+                self.editor.load_chapter(
+                    self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+                )
                 self.dirty = True
                 self.run_worker(self.refresh_chapters())
                 if self.showing_preview:
                     self.update_preview()
 
-        self.push_screen(Confirm(f'Delete "{self.chapter.title}" and all its text?'), deleted)
+        children = " and all its subsections" if not is_subsection and parent.subsections else ""
+        self.push_screen(
+            Confirm(f'Delete {kind} "{self.chapter.title}"{children} and all its text?'), deleted
+        )
 
     def move(self, direction: int) -> None:
-        self.book.move_chapter(self.chapter_id, direction)
+        self.book.move_section(self.chapter_id, direction)
         self.dirty = True
         self.run_worker(self.refresh_chapters())
 
@@ -591,6 +1072,10 @@ class Amberbook(App):
     def action_companion(self) -> None:
         panel = self.query_one(Companion)
         self.companion_open = not self.companion_open
+        if self.companion_open:
+            self.word_tools_open = False
+            self.query_one(WordTools).invalidate()
+            self.query_one(WordTools).display = False
         panel.display = self.companion_open
         self.adapt_layout(self.size.width)
         if self.companion_open:
@@ -608,7 +1093,6 @@ class Amberbook(App):
         if self.companion_open:
             self.action_companion()
 
-    @on(Companion.SettingsRequested)
     def action_jan_settings(self) -> None:
         panel = self.query_one(Companion)
 
@@ -621,6 +1105,43 @@ class Amberbook(App):
                 panel.query_one("#ai-question", Input).focus()
 
         self.push_screen(JanSettings(panel.config), configured)
+
+    @on(Companion.SettingsRequested)
+    def action_ai_settings(self) -> None:
+        panel = self.query_one(Companion)
+        if panel.provider == "jan":
+            self.action_jan_settings()
+            return
+
+        def configured(config):
+            if config is not None:
+                panel.clear()
+                panel.puter_config = config
+                panel.refresh_provider_ui()
+                panel.status(
+                    f"Puter cloud model: {config.model}"
+                    if config.allow_cloud
+                    else "Puter cloud use is disabled."
+                )
+            if self.companion_open:
+                panel.query_one("#ai-question", Input).focus()
+
+        self.push_screen(PuterSettings(panel.puter_config), configured)
+
+    @on(Companion.BackendRequested)
+    def action_ai_backend(self) -> None:
+        panel = self.query_one(Companion)
+
+        def chosen(provider):
+            if provider is not None:
+                try:
+                    panel.switch_provider(provider)
+                except (OSError, ValueError, JanError):
+                    self.notify("Could not save AI backend preference.", severity="error")
+            if self.companion_open:
+                panel.query_one("#ai-question", Input).focus()
+
+        self.push_screen(BackendSettings(panel.provider), chosen)
 
     @on(Companion.AttachRequested)
     def attach_manuscript(self) -> None:
@@ -658,7 +1179,8 @@ class Amberbook(App):
     def apply_book_width(self) -> None:
         columns = BOOK_WIDTHS[self.book_width][1]
         # One stable scrollbar column and one cursor cell are not prose columns.
-        for selector in ("#editor", "#preview-scroll"):
+        # A full-width heading would anchor the entire vertical layout at the left.
+        for selector in ("#chapter-heading", "#editor", "#preview-scroll"):
             self.query_one(selector).styles.width = columns + 2 if columns else "100%"
 
     def action_book_width(self) -> None:
@@ -679,6 +1201,22 @@ class Amberbook(App):
 
         self.push_screen(BookWidth(self.book_width), chosen)
 
+    def action_terminal_font(self) -> None:
+        def saved(config):
+            if config is not None:
+                self.notify(
+                    "Font saved. Quit and reopen the desktop launcher or run amberwrite --kitty."
+                    if config.use_kitty
+                    else "Font saved. Run amberwrite --kitty to apply it; the desktop preference is unchanged.",
+                    timeout=10,
+                )
+            if self.showing_preview:
+                self.query_one("#preview-scroll").focus()
+            else:
+                self.editor.focus()
+
+        self.push_screen(TerminalSettings(), saved)
+
     def action_align(self, alignment: str) -> None:
         if self.showing_preview:
             self.action_preview()
@@ -692,6 +1230,7 @@ class Amberbook(App):
         self.update_status()
 
     def action_menu(self, index: int = 0) -> None:
+        self.set_menu_access(False)
         selection = self.editor.selection
 
         async def chosen(action):
@@ -702,6 +1241,48 @@ class Amberbook(App):
                 await self.run_action(action)
 
         self.push_screen(Menu(index), chosen)
+
+    def set_menu_access(self, active: bool) -> None:
+        self.menu_access_active = active
+        for index, button in enumerate(self.query("#menubar .menu-button")):
+            # Content equality ignores spans, so a style-only assignment would
+            # otherwise be discarded by the label's reactive setter.
+            button.set_reactive(Button.label, Content.from_rich_text(menu_label(index, active)))
+            button.refresh()
+
+    def action_menu_access(self) -> None:
+        if self.editor.autocomplete:
+            self.editor.autocomplete.dismiss()
+        self.set_menu_access(not self.menu_access_active)
+
+    async def on_event(self, event) -> None:
+        # Handle mnemonic mode before printable keys reach the focused editor
+        # or side-panel input. A standalone Alt is available with Kitty's
+        # keyboard protocol; legacy terminals retain Alt+letter and F10.
+        if self.menu_access_active and len(self.screen_stack) != 1:
+            self.set_menu_access(False)
+        if isinstance(event, events.Key) and not event.is_forwarded and self.menu_access_active:
+            key = event.key
+            self.set_menu_access(False)
+            if key in ("left_alt", "right_alt", "alt", "escape"):
+                event.stop()
+                event.prevent_default()
+                return
+            access_key = key.removeprefix("alt+").removeprefix("shift+").casefold()
+            if access_key in MENU_ACCESS_KEYS:
+                event.stop()
+                event.prevent_default()
+                self.action_menu(MENU_ACCESS_KEYS.index(access_key))
+                return
+            if event.is_printable:
+                # An invalid access letter must not insert accidental prose.
+                event.stop()
+                event.prevent_default()
+                return
+        elif isinstance(event, (events.AppBlur, events.MouseDown, events.Paste)):
+            if self.menu_access_active:
+                self.set_menu_access(False)
+        await super().on_event(event)
 
     def action_undo(self) -> None:
         self.editor.undo()
@@ -731,32 +1312,27 @@ class Amberbook(App):
             )
         )
 
-    def format_selection(self, marker: str) -> None:
+    def format_selection(self, style: str) -> None:
         if self.showing_preview:
             self.action_preview()
         editor = self.editor
-        start, end = sorted((editor.selection.start, editor.selection.end))
-        selected = editor.get_text_range(start, end)
-        editor.replace(marker + selected + marker, start, end)
-        if start == end:
-            position = (start[0], start[1] + len(marker))
-            editor.selection = Selection(position, position)
+        editor.toggle_inline(style)
         self.capture()
         self.update_status()
         editor.focus()
 
     def action_bold(self) -> None:
-        self.format_selection("**")
+        self.format_selection("bold")
 
     def action_italic(self) -> None:
-        self.format_selection("*")
+        self.format_selection("italic")
 
     def action_underline(self) -> None:
-        self.format_selection("==")
+        self.format_selection("underline")
 
     def update_preview(self) -> None:
         self.query_one("#preview", Static).update(
-            preview(self.chapter.text, self.chapter.alignments)
+            preview(self.chapter.text, self.chapter.alignments, self.chapter.format_spans)
         )
 
     def action_preview(self) -> None:
@@ -817,16 +1393,21 @@ class Amberbook(App):
     def switch_book(self, path: Path, book: Book, recovered: bool = False) -> None:
         self.query_one(Companion).clear()
         self.path, self.book = path, book
+        self.history_store = HistoryStore(path)
         self.chapter_id = book.chapters[0].id
         self.query_one(Companion).scope = (str(self.path), self.chapter_id)
         self.dirty = recovered or not path.exists()
-        self.editor.load_chapter(self.chapter.text, self.chapter.alignments)
+        self.editor.load_chapter(
+            self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+        )
         self.run_worker(self.refresh_chapters())
         if self.showing_preview:
             self.update_preview()
         self.update_status()
         if recovered:
             self.notify("Recovered previous save from .bak.", timeout=10)
+        if path.exists():
+            self.snapshot_book("Opened", force=True)
 
     def action_export(self) -> None:
         if not self.save_book():
@@ -864,57 +1445,49 @@ class Amberbook(App):
     @work(exclusive=True, group="spelling")
     async def action_spell(self) -> None:
         self.capture()
-        chapter_id = self.chapter_id
+        key = self.proofreading_key()
         self.notify("Checking chapter spelling…")
         try:
-            mistakes = await asyncio.to_thread(
-                check_spelling, self.chapter.text, self.book.ignored_words
-            )
+            mistakes = await asyncio.to_thread(check_spelling, key[3], list(key[4]))
         except Exception as error:
             self.notify(f"Spell check failed: {error}", severity="error")
             return
-        if self.chapter_id != chapter_id:
+        if self.proofreading_key() != key:
             return
         if not mistakes:
             self.notify("No spelling errors found.")
             return
-        result = await self.push_screen_wait(Spelling(mistakes))
-        if result:
-            word, replacement, ignore = result
-            if ignore:
-                self.book.ignored_words.append(word)
-                self.dirty = True
-            else:
-                pattern = re.compile(r"(?<!\w)" + re.escape(word) + r"(?!\w)")
-                for row in range(self.editor.document.line_count - 1, -1, -1):
-                    for match in reversed(list(pattern.finditer(self.editor.document[row]))):
-                        self.editor.replace(replacement, (row, match.start()), (row, match.end()))
-                self.capture()
-            self.update_status()
-            if self.showing_preview:
-                self.update_preview()
-            self.notify("Word ignored." if ignore else "Replaced. Press F7 to check again.")
+        await self.push_screen_wait(Spelling(mistakes, self))
+        if self.showing_preview:
+            self.query_one("#preview-scroll").focus()
+        else:
+            self.editor.focus()
 
     def action_dictionary(self) -> None:
-        self.word_lookup("dictionary")
+        self.open_word_tools("dictionary")
 
     def action_thesaurus(self) -> None:
-        self.word_lookup("thesaurus")
+        self.open_word_tools("thesaurus")
 
-    @work(exclusive=True, group="lookup")
-    async def word_lookup(self, kind: str) -> None:
-        word = await self.push_screen_wait(
-            Prompt(
-                f"{kind.title()} — one word (online lookup)",
-                self.editor.selected_text.strip(),
-            )
-        )
-        if not word:
-            return
-        self.notify(f"Looking up {word}…")
-        try:
-            result = await asyncio.to_thread(lookup, word, kind)
-        except Exception as error:
-            self.notify(str(error), severity="warning", timeout=8)
-            return
-        self.push_screen(Reader(result))
+    def open_word_tools(self, kind):
+        selected = self.editor.selected_text.strip()
+        self.companion_open = False
+        self.query_one(Companion).stop()
+        self.query_one(Companion).display = False
+        self.word_tools_open = True
+        panel = self.query_one(WordTools)
+        panel.display = True
+        self.adapt_layout(self.size.width)
+        panel.open_kind(kind, selected)
+
+    @on(WordTools.CloseRequested)
+    def close_word_tools(self):
+        self.word_tools_open = False
+        panel = self.query_one(WordTools)
+        panel.invalidate()
+        panel.display = False
+        self.adapt_layout(self.size.width)
+        if self.showing_preview:
+            self.query_one("#preview-scroll").focus()
+        else:
+            self.editor.focus()

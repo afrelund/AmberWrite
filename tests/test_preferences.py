@@ -1,4 +1,7 @@
 import pytest
+from textual.widgets import ListView
+from textual.widgets.text_area import Selection
+
 from amberbook.app import Amberbook, BookWidth
 from amberbook.book import Book
 from amberbook.preferences import (
@@ -7,19 +10,29 @@ from amberbook.preferences import (
     preferences_path,
     save_preferences,
 )
-from textual.widgets import ListView
-from textual.widgets.text_area import Selection
 
 
 def test_defaults_legacy_and_invalid_preferences():
-    assert load_preferences() == {"show_page": True, "book_width": "6x9"}
+    assert load_preferences() == {
+        "show_page": True,
+        "book_width": "6x9",
+        "editor_autocomplete": True,
+    }
     path = preferences_path()
     path.parent.mkdir(parents=True)
     path.write_text('{"show_page": false}')
-    assert load_preferences() == {"show_page": False, "book_width": "6x9"}
+    assert load_preferences() == {
+        "show_page": False,
+        "book_width": "6x9",
+        "editor_autocomplete": True,
+    }
     save_preferences(False, "5x8")
     save_preferences(True)
-    assert load_preferences() == {"show_page": True, "book_width": "5x8"}
+    assert load_preferences() == {
+        "show_page": True,
+        "book_width": "5x8",
+        "editor_autocomplete": True,
+    }
     path.write_text('{"show_page": false, "book_width": []}')
     assert load_preferences()["book_width"] == "6x9"
     path.write_text("not json")
@@ -91,3 +104,35 @@ async def test_all_widths_preview_resize_and_theme(tmp_path):
         await pilot.pause()
         assert app.editor.size.width <= app.query_one("#page").content_size.width
         assert app.editor.wrap_width < 66
+
+
+async def test_writing_column_centered_inside_frame(tmp_path):
+    app = Amberbook(tmp_path / "centered.amber.json", Book())
+
+    def assert_centered(selector):
+        page = app.query_one("#page").content_region
+        column = app.query_one(selector).region
+        left = column.x - page.x
+        right = page.right - column.right
+        assert left >= 0 and right >= 0
+        assert abs(left - right) <= 1
+
+    async with app.run_test(size=(140, 35)) as pilot:
+        for preset in BOOK_WIDTHS:
+            app.book_width = preset
+            app.apply_book_width()
+            await pilot.pause()
+            assert_centered("#editor")
+            assert_centered("#chapter-heading")
+            await pilot.press("f5")
+            await pilot.pause()
+            assert_centered("#preview-scroll")
+            await pilot.press("f5")
+        app.book_width = "6x9"
+        app.apply_book_width()
+        await pilot.press("f11")
+        await pilot.pause()
+        assert_centered("#editor")
+        await pilot.resize_terminal(45, 22)
+        await pilot.pause()
+        assert_centered("#editor")

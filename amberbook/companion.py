@@ -1,4 +1,4 @@
-"""Jan-backed chat UI. Manuscript access and insertion require explicit actions."""
+"""Local/cloud chat UI. Manuscript access and insertion require explicit actions."""
 
 import asyncio
 import re
@@ -19,6 +19,7 @@ from .jan import (
     build_messages,
     web_search,
 )
+from .puter import PuterClient, PuterConfig, load_provider, save_provider
 
 
 class JanSettings(ModalScreen[JanConfig | None]):
@@ -112,6 +113,9 @@ class Companion(Vertical):
     class SettingsRequested(Message):
         pass
 
+    class BackendRequested(Message):
+        pass
+
     class InsertRequested(Message):
         def __init__(self, answer: str, scope):
             super().__init__()
@@ -122,6 +126,8 @@ class Companion(Vertical):
     def __init__(self):
         super().__init__(id="companion")
         self.config = JanConfig.load()
+        self.provider = load_provider()
+        self.puter_config = PuterConfig.load()
         self.history: list[tuple[str, str]] = []
         self.transcript: list[str] = []
         self.attachment = ""
@@ -133,9 +139,10 @@ class Companion(Vertical):
         self.epoch = 0
 
     def compose(self) -> ComposeResult:
-        yield Label("WRITING COMPANION · JAN", classes="section-label")
+        yield Label("WRITING COMPANION", id="ai-title", classes="section-label")
         with Horizontal(classes="ai-controls"):
             yield Button("Settings", id="ai-settings")
+            yield Button("Backend", id="ai-backend")
             yield Button("Clear", id="ai-clear")
             yield Button("Close", id="ai-close")
         yield Static(
@@ -163,11 +170,36 @@ class Companion(Vertical):
 
     def on_mount(self) -> None:
         self.query_one("#ai-attachment").display = False
-        self.status(
-            f"Model: {self.config.model}"
-            if self.config.model
-            else "Open Settings → Refresh models to connect to Jan."
+        self.refresh_provider_ui()
+        model = self.puter_config.model if self.provider == "puter" else self.config.model
+        self.status(f"Model: {model}" if model else "Open Settings to configure this backend.")
+
+    @property
+    def provider_name(self):
+        return "Puter cloud" if self.provider == "puter" else "Jan"
+
+    def refresh_provider_ui(self):
+        self.query_one("#ai-title", Label).update(
+            "WRITING COMPANION · " + self.provider_name.upper()
         )
+        privacy = (
+            "PUTER CLOUD: chat and attached writing leave this computer.\n"
+            "Free allowance/rate limits apply; costs may apply."
+            if self.provider == "puter"
+            else "Jan: choose a LOCAL model. Chat stays in memory."
+        )
+        self.query_one("#ai-privacy", Static).update(
+            privacy + "\nOptional web search sends your question to Exa."
+        )
+
+    def switch_provider(self, provider):
+        if provider == self.provider:
+            return
+        save_provider(provider)
+        self.clear()
+        self.provider = provider
+        self.refresh_provider_ui()
+        self.status(f"Using {self.provider_name}. Chat and attachments cleared; open Settings.")
 
     def status(self, text: str) -> None:
         self.query_one("#ai-status", Static).update(text)
@@ -177,7 +209,7 @@ class Companion(Vertical):
         self.transcript = self.transcript[-20:]
         rendered = "\n\n".join(self.transcript)[-60000:]
         if self.pending:
-            rendered += "\n\nJAN\n" + self.pending
+            rendered += "\n\n" + self.provider_name.upper() + "\n" + self.pending
         self.query_one("#ai-transcript", Static).update(rendered or "Ask a writing question.")
         self.query_one("#ai-scroll", VerticalScroll).scroll_end(animate=False)
 
@@ -193,7 +225,12 @@ class Companion(Vertical):
         question = self.query_one("#ai-question", Input).value.strip()
         if not question or (self.generation_task and not self.generation_task.done()):
             return
-        if not self.config.model:
+        if self.provider == "puter" and (
+            not self.puter_config.model or not self.puter_config.allow_cloud
+        ):
+            self.status("Open Puter Settings, choose a model, and explicitly allow cloud use.")
+            return
+        if self.provider == "jan" and not self.config.model:
             self.status("Open Settings → Refresh models and select a local Jan model first.")
             return
         try:
@@ -232,19 +269,29 @@ class Companion(Vertical):
                         "WEB SOURCES\n" + ("\n".join(urls[:6]) or references[:1000])
                     )
                 messages, notices = build_messages(self.history, question, attachment, references)
-                self.status("Jan is replying…" + (" " + " ".join(notices) if notices else ""))
-                async for chunk in JanClient(self.config).stream(messages):
+                self.status(
+                    f"{self.provider_name} is replying…"
+                    + (" " + " ".join(notices) if notices else "")
+                )
+                client = (
+                    PuterClient(self.puter_config)
+                    if self.provider == "puter"
+                    else JanClient(self.config)
+                )
+                async for chunk in client.stream(messages):
                     if self.epoch != epoch:
                         return
                     self.pending += chunk
                     self.render_chat()
                 if not self.pending.strip():
-                    raise JanError("Jan returned no answer text. Try another question.")
+                    raise JanError(
+                        f"{self.provider_name} returned no answer text. Try another question."
+                    )
                 if self.epoch != epoch:
                     return
                 self.last_answer = self.pending
                 self.answer_scope = scope
-                self.transcript.append("JAN\n" + self.pending)
+                self.transcript.append(self.provider_name.upper() + "\n" + self.pending)
                 self.pending = ""
                 # Store the bounded context actually used, including explicit attachments.
                 self.history.append((messages[-1]["content"], self.last_answer))
@@ -254,13 +301,15 @@ class Companion(Vertical):
             return
         except TimeoutError:
             if self.epoch == epoch:
-                self.status("Reply timed out. Try a shorter question or smaller Jan model.")
+                self.status("Reply timed out. No automatic retry was made.")
         except JanError as error:
             if self.epoch == epoch:
                 self.status(str(error))
         except Exception:
             if self.epoch == epoch:
-                self.status("Unexpected companion error. Check Jan and try again.")
+                self.status(
+                    f"Unexpected companion error. Check {self.provider_name} and try again."
+                )
         finally:
             if self.is_mounted and self.epoch == epoch:
                 if self.pending:
@@ -280,7 +329,11 @@ class Companion(Vertical):
             if self.pending:
                 self.transcript.append("STOPPED REPLY (not saved to chat history)\n" + self.pending)
                 self.pending = ""
-            self.status("Stopped this request. Jan remains running.")
+            self.status(
+                "Stopped local output. Puter generation/billing may continue."
+                if self.provider == "puter"
+                else "Stopped this request. Jan remains running."
+            )
             self.busy(False)
             self.render_chat()
 
@@ -306,7 +359,7 @@ class Companion(Vertical):
         self.query_one("#ai-attachment", TextArea).load_text(self.attachment)
         self.query_one("#ai-attachment").display = True
         self.status(
-            f"Attached {len(self.attachment):,} characters for Jan only."
+            f"Attached {len(self.attachment):,} characters for {self.provider_name}."
             + (" Selection was shortened." if len(text) > MAX_ATTACHMENT else "")
         )
 
@@ -328,6 +381,10 @@ class Companion(Vertical):
     @on(Button.Pressed, "#ai-settings")
     def settings(self) -> None:
         self.post_message(self.SettingsRequested())
+
+    @on(Button.Pressed, "#ai-backend")
+    def backend(self) -> None:
+        self.post_message(self.BackendRequested())
 
     @on(Button.Pressed, "#ai-close")
     def action_close_chat(self) -> None:

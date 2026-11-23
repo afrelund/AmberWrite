@@ -1,11 +1,13 @@
 from unittest.mock import patch
 
 import pytest
-from amberbook.app import Amberbook, Confirm, Prompt, Reader, Spelling, preview
-from amberbook.book import Book
 from rich.console import Console
 from textual.widgets import Input, ListView
 from textual.widgets.text_area import Selection
+
+from amberbook.app import Amberbook, Confirm, Prompt, Reader, Spelling, preview
+from amberbook.book import Book
+from amberbook.formatting import legacy_text, styles_at
 
 
 @pytest.fixture
@@ -19,10 +21,12 @@ async def test_write_format_preview_save(app):
         assert app.editor.text == "Hello world"
         app.editor.selection = Selection((0, 0), (0, 5))
         await pilot.press("ctrl+b")
-        assert app.editor.text == "**Hello** world"
-        app.editor.selection = Selection((0, 10), (0, 15))
+        assert app.editor.text == "Hello world"
+        assert styles_at(app.editor.format_spans, 0) == {"bold"}
+        app.editor.selection = Selection((0, 6), (0, 11))
         await pilot.press("ctrl+u")
-        assert "==world==" in app.editor.text
+        assert app.editor.text == "Hello world"
+        assert styles_at(app.editor.format_spans, 6) == {"underline"}
         await pilot.press("f5")
         assert app.showing_preview
         await pilot.press("f5", "ctrl+s")
@@ -95,18 +99,19 @@ async def test_spell_replacement(app):
 
 async def test_lookup_success(app):
     async with app.run_test(size=(100, 32)) as pilot:
-        with patch("amberbook.app.lookup", return_value="A fine definition"):
+        with patch("amberbook.word_tools.lookup", return_value="A fine definition") as lookup:
             await pilot.press("f8")
             await pilot.pause()
-            assert isinstance(app.screen, Prompt)
-            app.screen.query_one(Input).value = "book"
+            assert app.word_tools_open
+            lookup.assert_not_called()
+            app.query_one("#word-query", Input).value = "book"
             await pilot.press("enter")
             for _ in range(30):
                 await pilot.pause(0.05)
-                if isinstance(app.screen, Reader):
+                if "fine definition" in str(app.query_one("#word-results").content):
                     break
-            assert isinstance(app.screen, Reader)
-            assert "fine definition" in app.screen.content
+            assert "fine definition" in str(app.query_one("#word-results").content)
+            lookup.assert_called_once_with("book", "dictionary")
 
 
 async def test_save_failure_blocks_quit(app):
@@ -134,7 +139,8 @@ async def test_switching_chapters_keeps_text(app):
 
 def test_preview_underline():
     console = Console(record=True, width=80)
-    console.print(preview("**Bold** *italic* ==underlined=="))
+    text, spans = legacy_text("**Bold** *italic* ==underlined==")
+    console.print(preview(text, format_spans=spans))
     plain = console.export_text()
     assert "underlined" in plain
     assert "==" not in plain
@@ -189,14 +195,15 @@ async def test_dialog_shortcuts_do_not_change_book(app):
 
 async def test_lookup_offline_and_ignore_spelling(app):
     async with app.run_test(size=(100, 32)) as pilot:
-        with patch("amberbook.app.lookup", side_effect=RuntimeError("Service offline")):
+        with patch("amberbook.word_tools.lookup", side_effect=RuntimeError("Service offline")):
             await pilot.press("f9")
             await pilot.pause()
-            app.screen.query_one(Input).value = "book"
+            app.query_one("#word-query", Input).value = "book"
             await pilot.press("enter")
             await pilot.pause(0.2)
             assert not isinstance(app.screen, Reader)
-            assert any("Service offline" in str(n.message) for n in app._notifications)
+            assert "Service offline" in str(app.query_one("#word-status").content)
+            await pilot.press("escape")
         app.editor.load_text("A sentnce.")
         await pilot.pause()
         await pilot.press("f7")
@@ -215,6 +222,7 @@ async def test_narrow_terminal_and_empty_formatting(app):
         assert not app.query_one("#sidebar").display
         assert app.editor.size.width >= 45
         await pilot.press("ctrl+b", *"Golden")
-        assert app.editor.text == "**Golden**"
+        assert app.editor.text == "Golden"
+        assert styles_at(app.editor.format_spans, 0) == {"bold"}
         await pilot.press("f5")
         assert app.showing_preview

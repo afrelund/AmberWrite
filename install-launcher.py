@@ -28,9 +28,9 @@ def main() -> None:
         "Name=AMBERWRITE\n"
         "GenericName=Book Writing Studio\n"
         "Comment=Classic terminal atmosphere, modern book writing\n"
-        f'Exec="{executable}"\n'
+        f'Exec="{executable}" --desktop\n'
         f"Icon={icon}\n"
-        "Terminal=true\n"
+        "Terminal=false\n"
         "Categories=Office;WordProcessor;\n"
         "Keywords=write;writing;book;novel;chapters;amberbook;amberwrite;\n"
         "StartupNotify=false\n",

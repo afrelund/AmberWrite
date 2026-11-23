@@ -3,6 +3,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+build/
+dist/
 books/
 *.amber.json
 *.amber.json.bak
@@ -10,3 +12,10 @@ books/
 .env.*
 *.gguf
 *.part
+node_modules/
+auth.json
+*.amber.json.history/
+*.history/
+*.pre-v3.bak
+*.pre-v4.bak
+*.damaged.bak
