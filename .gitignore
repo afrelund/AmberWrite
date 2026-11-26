@@ -18,4 +18,5 @@ auth.json
 *.history/
 *.pre-v3.bak
 *.pre-v4.bak
+*.pre-v5.bak
 *.damaged.bak

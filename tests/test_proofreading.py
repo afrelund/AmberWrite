@@ -12,7 +12,14 @@ from textual.widgets.text_area import Selection
 from amberbook.app import Amberbook
 from amberbook.book import Book
 from amberbook.formatting import StyleSpan
-from amberbook.proofreading import ERROR_RED, Issue, Proofreading, grammar_issues, proofread
+from amberbook.proofreading import (
+    ERROR_RED,
+    GRAMMAR_BLUE,
+    Issue,
+    Proofreading,
+    grammar_issues,
+    proofread,
+)
 
 
 def test_spelling_ranges_unicode_ignored_and_literal_markup(monkeypatch):
@@ -117,7 +124,8 @@ async def test_highlights_preserve_formatting_selection_and_saved_book(tmp_path,
         assert first.bold
         second = editor.get_line(1).get_style_at_offset(console, 2)
         assert second.underline
-        assert second.color == first.color
+        assert second.color == Style(color=GRAMMAR_BLUE).color
+        assert second.color != first.color
         # Alignment, scrolling and selection still use the same source text.
         await pilot.pause()
         assert editor.location_to_display((0, 0)).x > 0
@@ -130,22 +138,23 @@ async def test_highlights_preserve_formatting_selection_and_saved_book(tmp_path,
         assert loaded.chapters[0].format_spans == snapshot.format_spans
         assert ERROR_RED not in app.path.read_text()
         assert ERROR_RED not in loaded.html()
-        # Moving into the active word hides its highlight, then restores it.
+        # A confirmed misspelling stays red even when the cursor moves into it.
         editor.move_cursor((0, 7))
-        assert editor.get_line(0).get_style_at_offset(console, 1).color != first.color
+        assert editor.get_line(0).get_style_at_offset(console, 1).color == first.color
         editor.move_cursor((1, 14))
         assert editor.get_line(0).get_style_at_offset(console, 1).color == first.color
         editor.insert("x", (0, 0))
-        assert not editor.proofreading_issues
+        assert editor.proofreading_issues[0] == Issue(0, 8, "spelling", "")
+        assert editor.proofreading_issues[1] == Issue(9, 16, "grammar", "")
         editor.undo()
         assert editor.text == snapshot.text
-        assert not editor.proofreading_issues
+        assert editor.proofreading_issues == issues
 
 
 async def test_live_typing_correction_ignores_and_chapter_switch(tmp_path, monkeypatch):
     calls = []
 
-    def check(text, ignored):
+    def check(text, ignored, **kwargs):
         calls.append((text, ignored))
         return Proofreading(
             (Issue(0, 7, "spelling", ""),) if text.startswith("mispelt") and not ignored else ()
@@ -173,9 +182,9 @@ async def test_live_typing_correction_ignores_and_chapter_switch(tmp_path, monke
         app.editor.insert("mispelt ", (0, 0))
         await wait_until(lambda: bool(app.editor.proofreading_issues))
         app.editor.replace("correct", (0, 0), (0, 7))
-        assert not app.editor.proofreading_issues
+        assert app.editor.proofreading_issues
         await wait_until(lambda: calls[-1][0] == "correct ")
-        assert not app.editor.proofreading_issues
+        await wait_until(lambda: not app.editor.proofreading_issues)
 
 
 @pytest.mark.parametrize("change", ["edit", "chapter", "book"])
@@ -183,7 +192,7 @@ async def test_slow_stale_results_are_discarded(tmp_path, monkeypatch, change):
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
     calls = []
 
-    def check(text, ignored):
+    def check(text, ignored, **kwargs):
         calls.append(text)
         if len(calls) == 1:
             started.set()
@@ -221,7 +230,7 @@ async def test_slow_stale_results_are_discarded(tmp_path, monkeypatch, change):
 async def test_spelling_unavailable_warns_only_once(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "amberbook.app.proofread",
-        lambda *_: Proofreading((), "Missing Aspell"),
+        lambda *_, **kwargs: Proofreading((), "Missing Aspell"),
     )
     app = Amberbook(tmp_path / "missing.amber.json", Book())
     app.notify = Mock()

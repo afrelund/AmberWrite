@@ -27,6 +27,7 @@ def test_font_config_is_separate_and_preserves_display_settings():
         "show_page": False,
         "book_width": "5x8",
         "editor_autocomplete": True,
+        "theme": "amber",
     }
     preferences_path().with_name("terminal.json").write_text('{"font_size": "bad"}')
     assert TerminalConfig.load() == TerminalConfig()

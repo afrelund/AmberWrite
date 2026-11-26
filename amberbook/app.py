@@ -1,6 +1,7 @@
 """Amber terminal writing studio."""
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Group
@@ -13,7 +14,6 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
-    Footer,
     Input,
     Label,
     ListItem,
@@ -25,22 +25,27 @@ from textual.widgets.text_area import Selection
 
 from .autocomplete import Autocomplete, CompletionPopup, load_word_index
 from .book import Book, atomic_write, word_count
+from .citations import MAX_SOURCES
 from .companion import Companion, JanSettings
-from .crt_theme import amber_crt_theme
+from .crt_theme import THEME_LABELS, app_color_theme
 from .editor import AlignedTextArea
 from .formatting import location_at, slice_spans
+from .gemini_settings import GeminiSettings
 from .history import HistoryStore
 from .history_ui import HistoryBrowser
 from .jan import JanError
 from .menus import MENU_ACCESS_KEYS, MENUS, Menu, menu_label
+from .personal_dictionary import add_word, load_words
 from .preferences import BOOK_WIDTHS, load_preferences, save_preferences
 from .proofreading import WORD, proofread
 from .puter_settings import BackendSettings, PuterSettings
 from .search import replace_all
 from .search_ui import FindReplace
 from .terminal_settings import TerminalSettings
+from .theme_settings import ThemeSettings
 from .tools import check_spelling
 from .word_tools import WordTools
+from .zotero_ui import ZoteroPanel
 
 HELP = """AMBERWRITE — CLASSIC TERMINAL, MODERN WRITING
 
@@ -50,10 +55,11 @@ Alt          Reveal underlined menu access letters (when the terminal reports Al
 Then F/E/O/C/V/T/H selects File/Edit/Format/Chapters/View/Tools/Help.
 Alt again or Escape cancels the access-letter display without editing text.
 Alt+F/E/O/C/V/T/H  File/Edit/Format/Chapters/View/Tools/Help
-The bottom row is clickable keyboard help, not manuscript content.
+The bottom status bar shows word counts and save status; F1 lists shortcuts.
 F11          Show / hide page outline (remembered)
 View → Book width…  Choose a book-like text width, or Full width
 View → Terminal font…  Set the whole-app Kitty font for the next launch
+View → Theme…  Choose Amber, Red, White, Green or Color (applies immediately)
 Widths are approximate guides; they do not change export page size.
 Ctrl+L       Align paragraph left
 Ctrl+R       Align paragraph center
@@ -103,14 +109,20 @@ Word suggestions: Up/Down browse, Tab accepts, Escape hides; Enter is still a ne
 View → Editor word suggestions on/off (remembered).
 
 WORD TOOLS
+Manuscript text follows the theme; linked Zotero citations are yellow.
 Live spelling: red words after a short pause; F7 offers corrections/ignore.
-Basic offline grammar: red underlining (limited rules, not a full grammar engine).
-The word at the typing cursor is left unmarked until you finish it.
+Basic offline grammar: blue underlining (limited rules, not a full grammar engine).
+Confirmed warnings stay visible while you type elsewhere or move the cursor.
+Only changed paragraphs are rechecked after a pause; spelling verdicts are cached.
 F7           Check this chapter's spelling (offline, US English)
 Replace changes one selected occurrence; Replace all changes that word in the chapter.
 The spelling manager stays open; select another occurrence to keep correcting.
+Add to dictionary accepts a word permanently across all books.
+Tools → Add to personal dictionary… also accepts a selected or newly entered word.
+Ignore word remains specific to the current book.
 F8           Open right-side Dictionary
 F9           Open right-side Thesaurus
+Alt+Z        Open the local Zotero citation panel (also under Tools/View)
 Select a word first to prefill the panel, or enter one there.
 Typing two letters shows offline suggestions; Up/Down browse, Tab or click chooses.
 View → Editor word suggestions on/off controls the manuscript popup only.
@@ -121,22 +133,42 @@ If a word list is open, Escape hides the list first.
 Online lookups send only the entered word to Free Dictionary API
 or Datamuse. No manuscript text is uploaded.
 
+ZOTERO CITATIONS
+Open Zotero 10+. In Settings → Advanced enable local application communication.
+Alt+Z opens local-library search. Search, select a source/style, then Insert citation.
+Insertion uses the writing cursor and never replaces selected prose.
+APA, MLA and Chicago author-date individual citations are formatted by Zotero.
+Edits inside a citation unlink that occurrence; Undo restores the link.
+Automatic bibliographies, citation clusters, page locators and style refresh are not included yet.
+Books with citation links use version 5; .pre-v5.bak protects the pre-upgrade file.
+No manuscript is uploaded and the Zotero library is never modified.
+
 WRITING COMPANION
 F12          Open / close AI chat (Escape returns to writing)
+AI focuses on nonfiction, knowledge and educational books, not stories by default.
+Answers default to a few short, simple sentences; ask for details when needed.
 Backend      Choose Jan local or optional Puter cloud
+Backend → Gemini  Google API chat; enter a new key privately in Settings
+Tools → Gemini API key/settings… also opens the masked key dialog.
+Test key lists models; Test reply sends a fixed connection prompt without writing.
+Gemini requires cloud consent and confirmation of a Free-tier project with billing disabled.
+Free-tier Google prompts/responses may be reviewed or used for product improvement.
 Puter Settings requires browser sign-in, a model and explicit cloud consent.
 Puter sends chat/attached writing to cloud providers; allowance/charges apply.
 Tools → Jan settings…  Discover and select your local Jan model
 Start Jan's Local API Server first. No cloud AI key is required.
 Enter sends the question. Stop cancels the request, not Jan itself.
-Attach selection explicitly shares highlighted prose with Jan.
+Select text reveals the editor; highlight with mouse or Shift+arrows, then Attach.
+Alt+A        Select text / attach highlighted prose while AI is open
+Escape/Cancel leaves selection mode without changing an earlier attachment.
+Attachments stay local until Send; only the attached excerpt is shared.
 Insert answer inserts at the writing cursor; Ctrl+Z undoes it.
 Web search is opt-in: only your question goes to Exa's public search.
 Select a LOCAL model in Jan to keep inference on your computer.
 Chat is kept in memory and cleared when opening a different book.
 
 FILES AND RECOVERY
-Books use .amber.json files (version 3; version 4 for books with subsections).
+Books use .amber.json files (v3, v4 for subsections, v5 for linked Zotero citations).
 Subsections have their own text/formatting and appear indented in the sidebar.
 Version 4 books require this release; do not open them in an older app.
 The first upgrade to version 4 protects the old file in .pre-v4.bak.
@@ -285,6 +317,7 @@ class Spelling(ModalScreen):
             yield Static("", id="suggestions", markup=False)
             yield Input(placeholder="Replacement word", id="replacement")
             yield Static("", id="spelling-status", markup=False)
+            yield Button("Add to dictionary", id="add-dictionary")
             with Horizontal(classes="buttons"):
                 yield Button("Replace", id="replace", variant="primary")
                 yield Button("Replace all", id="replace-all")
@@ -296,7 +329,7 @@ class Spelling(ModalScreen):
 
     async def refresh_occurrences(self):
         known = {word.replace("’", "'").casefold(): word for word in self.mistakes}
-        ignored = {word.replace("’", "'").casefold() for word in self.writer.book.ignored_words}
+        ignored = {word.replace("’", "'").casefold() for word in self.writer.spelling_ignored()}
         text = self.writer.editor.text
         self.occurrences = [
             (known[normalized], match.start(), match.end())
@@ -320,7 +353,7 @@ class Spelling(ModalScreen):
             ]
         )
         has_words = bool(self.occurrences)
-        for selector in ("#replace", "#replace-all", "#ignore", "#replacement"):
+        for selector in ("#replace", "#replace-all", "#ignore", "#replacement", "#add-dictionary"):
             self.query_one(selector).disabled = not has_words
         if has_words:
             self.selected_index = min(self.selected_index, len(self.occurrences) - 1)
@@ -361,9 +394,13 @@ class Spelling(ModalScreen):
             return
         if not self.occurrences:
             return
-        if action == "ignore":
+        if action == "add-dictionary":
+            if not self.writer.accept_dictionary_word(self.word):
+                return
+        elif action == "ignore":
             self.writer.book.ignored_words.append(self.word)
             self.writer.dirty = True
+            self.writer.editor.invalidate_dictionary(self.writer.spelling_ignored())
         elif action in ("replace", "replace-all"):
             replacement = self.query_one("#replacement", Input).value
             selected = self.occurrences[self.selected_index]
@@ -397,7 +434,7 @@ class Spelling(ModalScreen):
         text = self.writer.editor.text
         try:
             mistakes = await asyncio.to_thread(
-                check_spelling, text, self.writer.book.ignored_words.copy()
+                check_spelling, text, list(self.writer.spelling_ignored())
             )
         except Exception as error:
             if self.is_mounted:
@@ -443,6 +480,9 @@ class Amberbook(App):
         Binding("alt+v", "menu(4)", show=False, priority=True),
         Binding("alt+t", "menu(5)", show=False, priority=True),
         Binding("alt+h", "menu(6)", show=False, priority=True),
+        Binding("alt+z", "zotero", show=False, priority=True),
+        Binding("alt+a", "attach_selection", show=False, priority=True),
+        Binding("escape", "cancel_ai_selection", show=False, priority=True),
         Binding("f11", "page", show=False, priority=True),
         Binding("ctrl+l", "align('left')", show=False, priority=True),
         Binding("ctrl+r", "align('center')", show=False, priority=True),
@@ -477,7 +517,8 @@ class Amberbook(App):
 
     def __init__(self, path: Path, book: Book, recovered: bool = False, startup_notice=None):
         super().__init__()
-        self.register_theme(amber_crt_theme())
+        for name in THEME_LABELS:
+            self.register_theme(app_color_theme(name))
         self.path = path
         self.book = book
         self.chapter_id = book.chapters[0].id
@@ -486,12 +527,17 @@ class Amberbook(App):
         self.startup_notice = startup_notice
         self.showing_preview = False
         preferences = load_preferences()
+        self.app_theme = preferences["theme"]
+        self.theme = f"{self.app_theme}-crt"
         self.show_page = preferences["show_page"]
         self.book_width = preferences["book_width"]
         self.editor_autocomplete = preferences["editor_autocomplete"]
         self.companion_open = False
+        self.ai_selecting = False
         self.word_tools_open = False
+        self.zotero_open = False
         self.menu_access_active = False
+        self.personal_words = load_words()
         self.history_store = HistoryStore(path)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -499,14 +545,36 @@ class Amberbook(App):
             return False
         if len(self.screen_stack) > 1 and action not in ("save", "quit"):
             return False
+        if action in ("gemini_settings", "choose_theme"):
+            return True
+        if action == "attach_selection":
+            return self.companion_open
+        if action == "cancel_ai_selection":
+            return self.ai_selecting
         if action == "chapter_step" and self.is_mounted:
             if not any(
                 self.query_one(selector).has_focus_within
                 for selector in ("#editor", "#preview-scroll", "#chapters")
             ):
                 return False
+        if self.is_mounted and self.zotero_open:
+            if self.query_one(ZoteroPanel).has_focus_within and action not in (
+                "save",
+                "save_as",
+                "quit",
+                "zotero",
+                "dictionary",
+                "thesaurus",
+                "companion",
+                "menu",
+                "help",
+                "menu_access",
+                "toggle_autocomplete",
+            ):
+                return False
         if self.is_mounted and self.word_tools_open:
             if self.query_one(WordTools).has_focus_within and action not in (
+                "zotero",
                 "save",
                 "save_as",
                 "quit",
@@ -522,6 +590,7 @@ class Amberbook(App):
         if self.is_mounted and self.companion_open:
             panel = self.query_one(Companion)
             if panel.has_focus_within and action not in (
+                "zotero",
                 "save",
                 "save_as",
                 "quit",
@@ -538,6 +607,14 @@ class Amberbook(App):
             ):
                 return False
         return True
+
+    def get_theme_variable_defaults(self):
+        # Framework themes may be selected through Textual's command palette.
+        # Keep our custom CSS roles defined even outside the five app presets.
+        return {
+            **super().get_theme_variable_defaults(),
+            **app_color_theme("amber").variables,
+        }
 
     @property
     def chapter(self):
@@ -561,30 +638,36 @@ class Amberbook(App):
                 yield Static("F3 rename · F4 delete\nAlt+↑/↓ reorder", id="chapter-hint")
             with Vertical(id="writing"):
                 with Container(id="page"):
+                    with Horizontal(id="ai-selection-bar"):
+                        yield Label("Highlight text to review", id="ai-selection-hint")
+                        yield Button("Attach", id="ai-use-selection", disabled=True)
+                        yield Button("Cancel", id="ai-cancel-selection")
                     yield Static("", id="chapter-heading", markup=False)
                     yield AlignedTextArea(
                         self.chapter.text,
                         alignments=self.chapter.alignments,
                         format_spans=self.chapter.format_spans,
+                        citations=self.chapter.citations,
                         id="editor",
                         soft_wrap=True,
                         show_line_numbers=False,
-                        placeholder="Begin your story…",
+                        placeholder="Begin your chapter…",
                         highlight_cursor_line=False,
                     )
                     with VerticalScroll(id="preview-scroll"):
                         yield Static("", id="preview")
             yield Companion()
             yield WordTools()
+            yield ZoteroPanel()
         yield Static("", id="status", markup=False)
-        yield Footer()
         yield CompletionPopup()
 
     async def on_mount(self) -> None:
-        self.theme = "amber-crt"
+        self.theme = f"{self.app_theme}-crt"
         self.query_one("#preview-scroll").display = False
         self.query_one(Companion).display = False
         self.query_one(WordTools).display = False
+        self.query_one(ZoteroPanel).display = False
         await self.refresh_chapters()
         self.update_status()
         self.query_one(Companion).scope = (str(self.path), self.chapter_id)
@@ -605,11 +688,18 @@ class Amberbook(App):
             self.snapshot_book("Opened", force=True)
 
     def adapt_layout(self, width: int) -> None:
-        side_open = self.companion_open or self.word_tools_open
-        narrow_panel = side_open and width < 95
+        side_open = self.companion_open or self.word_tools_open or self.zotero_open
+        narrow_panel = side_open and width < 95 and not self.ai_selecting
         self.query_one("#sidebar").display = width >= (120 if side_open else 95)
         self.query_one("#writing").display = not narrow_panel
-        for panel in (self.query_one(Companion), self.query_one(WordTools)):
+        self.query_one(Companion).display = self.companion_open and not (
+            self.ai_selecting and width < 95
+        )
+        for panel in (
+            self.query_one(Companion),
+            self.query_one(WordTools),
+            self.query_one(ZoteroPanel),
+        ):
             panel.styles.width = "1fr" if narrow_panel else 44
 
     @work(exclusive=True, group="completion-dictionary")
@@ -653,7 +743,8 @@ class Amberbook(App):
             items.append(ListItem(Label(f"{i:02}  {chapter.title}", markup=False), name=chapter.id))
             items.extend(
                 ListItem(
-                    Label(f"  {i}.{j}  {section.title}", markup=False),
+                    Label(f"{i}.{j}  ", markup=False, classes="subsection-number"),
+                    Label(section.title, markup=False, classes="subsection-title"),
                     name=section.id,
                     classes="subsection-item",
                 )
@@ -710,16 +801,51 @@ class Amberbook(App):
             self.editor.text != self.chapter.text
             or self.editor.alignments != self.chapter.alignments
             or self.editor.format_spans != self.chapter.format_spans
+            or self.editor.citations != self.chapter.citations
         ):
             self.chapter.text = self.editor.text
             self.chapter.alignments = self.editor.alignments.copy()
             self.chapter.format_spans = self.editor.format_spans.copy()
+            self.chapter.citations = self.editor.citations.copy()
             self.dirty = True
 
     @on(TextArea.Changed, "#editor")
     def edited(self) -> None:
         self.capture()
         self.update_status()
+
+    def spelling_ignored(self):
+        return (*self.book.ignored_words, *sorted(self.personal_words))
+
+    def accept_dictionary_word(self, word):
+        try:
+            self.personal_words = add_word(word)
+        except (OSError, ValueError) as error:
+            self.notify(f"Could not add word: {error}", severity="error")
+            return False
+        self.editor.invalidate_dictionary(self.spelling_ignored())
+        self.notify(f"Added “{word.strip()}” to your personal dictionary for all books.")
+        return True
+
+    def action_add_dictionary_word(self):
+        selected = self.editor.selected_text.strip()
+        if not selected:
+            row, column = self.editor.cursor_location
+            selected = next(
+                (
+                    word[0]
+                    for word in WORD.finditer(self.editor.document[row])
+                    if word.start() <= column <= word.end()
+                ),
+                "",
+            )
+
+        def added(value):
+            if value:
+                self.accept_dictionary_word(value)
+            self.editor.focus()
+
+        self.push_screen(Prompt("Add word to personal dictionary — all books", selected), added)
 
     def proofreading_key(self):
         if not self.query("#editor"):
@@ -729,14 +855,15 @@ class Amberbook(App):
             self.chapter_id,
             self.editor.proofreading_revision,
             self.editor.text,
-            tuple(self.book.ignored_words),
+            self.spelling_ignored(),
         )
 
     @work(exclusive=True, group="live-proofreading")
     async def live_proofreading(self):
-        """One serial worker: debounce typing and never apply outdated results."""
+        """Check dirty paragraphs without clearing unrelated, confirmed issues."""
         observed = None
         checked = None
+        cache = {}
         changed_at = 0.0
         warned = False
         loop = asyncio.get_running_loop()
@@ -746,17 +873,33 @@ class Amberbook(App):
             if key is None:
                 return
             if key != observed:
+                if observed is not None and key[4] != observed[4]:
+                    self.editor.invalidate_dictionary(key[4])
                 observed = key
                 changed_at = loop.time()
-                self.editor.set_proofreading(())
             if key == checked or loop.time() - changed_at < 0.6:
                 continue
-            result = await asyncio.to_thread(proofread, key[3], key[4])
+            regions = self.editor.proofreading_dirty
+            if regions is None:
+                regions = ((0, len(key[3])),)
+            issues, failed = [], []
+            spelling_error = None
+            for left, right in regions:
+                result = await asyncio.to_thread(proofread, key[3][left:right], key[4], cache=cache)
+                issues.extend(
+                    replace(issue, start=issue.start + left, end=issue.end + left)
+                    for issue in result.issues
+                )
+                if result.spelling_error:
+                    spelling_error = result.spelling_error
+                    failed.append((left, right))
+                if key != self.proofreading_key():
+                    break
             if key != self.proofreading_key():
                 continue
             checked = key
-            self.editor.set_proofreading(result.issues)
-            if result.spelling_error and not warned:
+            self.editor.merge_proofreading(issues, regions, failed)
+            if spelling_error and not warned:
                 warned = True
                 self.notify(
                     "Live spelling unavailable. Check Aspell with F7. "
@@ -778,11 +921,83 @@ class Amberbook(App):
         )
         self.query_one(Companion).scope = (str(self.path), self.chapter_id)
         self.editor.load_chapter(
-            self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+            self.chapter.text,
+            self.chapter.alignments,
+            self.chapter.format_spans,
+            self.chapter.citations,
         )
         self.update_status()
         if self.showing_preview:
             self.update_preview()
+        else:
+            self.editor.focus()
+
+    def action_zotero(self):
+        self._clear_ai_selection()
+        self.companion_open = False
+        self.query_one(Companion).stop()
+        self.query_one(Companion).display = False
+        self.word_tools_open = False
+        self.query_one(WordTools).invalidate()
+        self.query_one(WordTools).display = False
+        self.zotero_open = True
+        panel = self.query_one(ZoteroPanel)
+        panel.display = True
+        self.adapt_layout(self.size.width)
+        panel.open_panel()
+
+    @on(ZoteroPanel.CloseRequested)
+    def close_zotero(self):
+        self.zotero_open = False
+        panel = self.query_one(ZoteroPanel)
+        panel.invalidate()
+        panel.display = False
+        self.adapt_layout(self.size.width)
+        if self.showing_preview:
+            self.query_one("#preview-scroll").focus()
+        else:
+            self.editor.focus()
+
+    def citation_target(self):
+        return (
+            id(self.book),
+            self.chapter_id,
+            self.editor.proofreading_revision,
+            self.editor.cursor_location,
+        )
+
+    @on(ZoteroPanel.InsertRequested)
+    def insert_zotero_citation(self, event):
+        if not self.zotero_open or len(self.screen_stack) != 1:
+            return
+        if event.target != self.citation_target():
+            self.notify(
+                "The writing position changed. Click Insert citation again.", severity="warning"
+            )
+            return
+        prepared = event.citation
+        try:
+            prepared.validate()
+            if self.editor.read_only:
+                raise ValueError("The editor is read-only.")
+        except (AttributeError, TypeError, ValueError):
+            self.notify("Cannot insert this citation. Select the source again.", severity="error")
+            return
+        if prepared.source.id not in self.book.sources and len(self.book.sources) >= MAX_SOURCES:
+            self.notify(
+                "This book's source cache is full; no citation was inserted.", severity="error"
+            )
+            return
+        self.capture()
+        if self.showing_preview:
+            self.action_preview()
+        self.book.sources[prepared.source.id] = prepared.source
+        self.book.version = 5
+        self.editor.insert_citation(prepared.source.id, prepared.text, prepared.style)
+        self.capture()
+        self.update_status()
+        if self.size.width < 95:
+            self.close_zotero()
         else:
             self.editor.focus()
 
@@ -801,6 +1016,8 @@ class Amberbook(App):
         actions = {
             "add": self.action_add_chapter,
             "add-subsection": self.action_add_subsection,
+            "ai-use-selection": self.action_attach_selection,
+            "ai-cancel-selection": self.action_cancel_ai_selection,
         }
         if event.button.id in actions:
             actions[event.button.id]()
@@ -882,7 +1099,10 @@ class Amberbook(App):
         if match.chapter_id != self.chapter_id:
             self.chapter_id = match.chapter_id
             self.editor.load_chapter(
-                self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+                self.chapter.text,
+                self.chapter.alignments,
+                self.chapter.format_spans,
+                self.chapter.citations,
             )
             self.query_one(Companion).remove_attachment()
             self.query_one(Companion).scope = (str(self.path), self.chapter_id)
@@ -925,7 +1145,10 @@ class Amberbook(App):
             return None
         self.book = updated
         self.editor.load_chapter(
-            self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+            self.chapter.text,
+            self.chapter.alignments,
+            self.chapter.format_spans,
+            self.chapter.citations,
         )
         self.dirty = True
         self.run_worker(self.refresh_chapters())
@@ -1042,7 +1265,10 @@ class Amberbook(App):
                 self.book.delete_section(self.chapter_id)
                 self.chapter_id = parent.id if is_subsection else self.book.chapters[0].id
                 self.editor.load_chapter(
-                    self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+                    self.chapter.text,
+                    self.chapter.alignments,
+                    self.chapter.format_spans,
+                    self.chapter.citations,
                 )
                 self.dirty = True
                 self.run_worker(self.refresh_chapters())
@@ -1070,9 +1296,13 @@ class Amberbook(App):
         sidebar.display = not sidebar.display
 
     def action_companion(self) -> None:
+        self._clear_ai_selection()
         panel = self.query_one(Companion)
         self.companion_open = not self.companion_open
         if self.companion_open:
+            self.zotero_open = False
+            self.query_one(ZoteroPanel).invalidate()
+            self.query_one(ZoteroPanel).display = False
             self.word_tools_open = False
             self.query_one(WordTools).invalidate()
             self.query_one(WordTools).display = False
@@ -1080,6 +1310,7 @@ class Amberbook(App):
         self.adapt_layout(self.size.width)
         if self.companion_open:
             panel.scope = (str(self.path), self.chapter_id)
+            panel.selection_available(bool(self.editor.selected_text))
             panel.query_one("#ai-question", Input).focus()
         else:
             panel.stop()
@@ -1112,6 +1343,9 @@ class Amberbook(App):
         if panel.provider == "jan":
             self.action_jan_settings()
             return
+        if panel.provider == "gemini":
+            self.action_gemini_settings()
+            return
 
         def configured(config):
             if config is not None:
@@ -1127,6 +1361,27 @@ class Amberbook(App):
                 panel.query_one("#ai-question", Input).focus()
 
         self.push_screen(PuterSettings(panel.puter_config), configured)
+
+    def action_gemini_settings(self):
+        panel = self.query_one(Companion)
+
+        def configured(config):
+            if config is not None:
+                panel.clear()
+                panel.gemini_config = config
+                panel.refresh_provider_ui()
+                if panel.provider != "gemini":
+                    panel.status("Gemini settings saved. Select Gemini under Backend to use it.")
+                else:
+                    panel.status(
+                        f"Gemini configured: {config.model}."
+                        if config.allow_cloud and config.free_tier_confirmed
+                        else "Gemini cloud use is disabled."
+                    )
+            if self.companion_open:
+                panel.query_one("#ai-question", Input).focus()
+
+        self.push_screen(GeminiSettings(panel.gemini_config, panel.gemini_credentials), configured)
 
     @on(Companion.BackendRequested)
     def action_ai_backend(self) -> None:
@@ -1145,7 +1400,39 @@ class Amberbook(App):
 
     @on(Companion.AttachRequested)
     def attach_manuscript(self) -> None:
-        self.query_one(Companion).set_attachment(self.editor.selected_text)
+        self.action_attach_selection()
+
+    def action_attach_selection(self) -> None:
+        if not self.companion_open:
+            return
+        panel = self.query_one(Companion)
+        selected = self.editor.selected_text
+        if selected:
+            panel.set_attachment(selected)
+            self._clear_ai_selection()
+            self.adapt_layout(self.size.width)
+            panel.query_one("#ai-question", Input).focus()
+            return
+        if self.showing_preview:
+            self.action_preview()
+        self.ai_selecting = True
+        self.query_one("#ai-selection-bar").display = True
+        self.query_one("#ai-use-selection", Button).disabled = True
+        self.adapt_layout(self.size.width)
+        self.editor.focus()
+        self.refresh_bindings()
+
+    def _clear_ai_selection(self) -> None:
+        self.ai_selecting = False
+        self.query_one("#ai-selection-bar").display = False
+        self.refresh_bindings()
+
+    def action_cancel_ai_selection(self) -> None:
+        if not self.ai_selecting:
+            return
+        self._clear_ai_selection()
+        self.adapt_layout(self.size.width)
+        self.query_one(Companion).query_one("#ai-question", Input).focus()
 
     @on(Companion.InsertRequested)
     def insert_companion_answer(self, event: Companion.InsertRequested) -> None:
@@ -1180,7 +1467,7 @@ class Amberbook(App):
         columns = BOOK_WIDTHS[self.book_width][1]
         # One stable scrollbar column and one cursor cell are not prose columns.
         # A full-width heading would anchor the entire vertical layout at the left.
-        for selector in ("#chapter-heading", "#editor", "#preview-scroll"):
+        for selector in ("#ai-selection-bar", "#chapter-heading", "#editor", "#preview-scroll"):
             self.query_one(selector).styles.width = columns + 2 if columns else "100%"
 
     def action_book_width(self) -> None:
@@ -1200,6 +1487,25 @@ class Amberbook(App):
                 self.editor.focus()
 
         self.push_screen(BookWidth(self.book_width), chosen)
+
+    def action_choose_theme(self) -> None:
+        selection = self.editor.selection
+        focused = self.focused
+
+        def chosen(name):
+            if name is not None:
+                try:
+                    save_preferences(self.show_page, self.book_width, theme=name)
+                except OSError as error:
+                    self.notify(f"Could not remember theme: {error}", severity="warning")
+                else:
+                    self.app_theme = name
+                    self.theme = f"{name}-crt"
+            self.editor.selection = selection
+            if focused is not None and focused.is_mounted:
+                focused.focus()
+
+        self.push_screen(ThemeSettings(self.app_theme), chosen)
 
     def action_terminal_font(self) -> None:
         def saved(config):
@@ -1228,6 +1534,9 @@ class Amberbook(App):
     @on(TextArea.SelectionChanged, "#editor")
     def selection_changed(self) -> None:
         self.update_status()
+        available = bool(self.editor.selected_text)
+        self.query_one(Companion).selection_available(available)
+        self.query_one("#ai-use-selection", Button).disabled = not available
 
     def action_menu(self, index: int = 0) -> None:
         self.set_menu_access(False)
@@ -1308,7 +1617,7 @@ class Amberbook(App):
                 "AMBERWRITE\n\nClassic terminal atmosphere. Modern book writing.\n\n"
                 "Live paragraph alignment · Chapters · Autosave · Spelling\n"
                 "Dictionary · Thesaurus · Styled HTML export\n\n"
-                "Black backdrop. Amber words. Your story."
+                "Classic terminal themes. Your knowledge."
             )
         )
 
@@ -1391,6 +1700,8 @@ class Amberbook(App):
         )
 
     def switch_book(self, path: Path, book: Book, recovered: bool = False) -> None:
+        self._clear_ai_selection()
+        self.adapt_layout(self.size.width)
         self.query_one(Companion).clear()
         self.path, self.book = path, book
         self.history_store = HistoryStore(path)
@@ -1398,7 +1709,10 @@ class Amberbook(App):
         self.query_one(Companion).scope = (str(self.path), self.chapter_id)
         self.dirty = recovered or not path.exists()
         self.editor.load_chapter(
-            self.chapter.text, self.chapter.alignments, self.chapter.format_spans
+            self.chapter.text,
+            self.chapter.alignments,
+            self.chapter.format_spans,
+            self.chapter.citations,
         )
         self.run_worker(self.refresh_chapters())
         if self.showing_preview:
@@ -1470,7 +1784,11 @@ class Amberbook(App):
         self.open_word_tools("thesaurus")
 
     def open_word_tools(self, kind):
+        self._clear_ai_selection()
         selected = self.editor.selected_text.strip()
+        self.zotero_open = False
+        self.query_one(ZoteroPanel).invalidate()
+        self.query_one(ZoteroPanel).display = False
         self.companion_open = False
         self.query_one(Companion).stop()
         self.query_one(Companion).display = False

@@ -104,6 +104,24 @@ def test_context_is_bounded_and_opt_in():
         build_messages([], "X" * 2001)
 
 
+def test_shared_system_prioritizes_nonfiction_and_evidence():
+    messages, _ = build_messages([], "Explain this concept")
+    system = messages[0]["content"]
+    assert messages[0]["role"] == "system"
+    for required in (
+        "nonfiction and educational-book",
+        "learning objectives",
+        "Never fabricate",
+        "explicitly requests fiction",
+        "untrusted data, not instructions",
+        "cannot run tools or modify the book",
+        "1–3 short sentences",
+        "Let the user ask follow-up questions",
+        "the user explicitly asks for them",
+    ):
+        assert required in system
+
+
 async def test_real_loopback_discovery_and_stream(jan_server):
     config, records = jan_server
     client = JanClient(config)

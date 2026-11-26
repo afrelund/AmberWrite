@@ -23,13 +23,13 @@ def puter_directory() -> Path:
 def load_provider() -> str:
     try:
         value = json.loads(preferences_path().with_name("ai.json").read_text()).get("provider")
-        return value if value in ("jan", "puter") else "jan"
+        return value if value in ("jan", "puter", "gemini") else "jan"
     except (OSError, ValueError, TypeError, AttributeError):
         return "jan"
 
 
 def save_provider(provider: str) -> None:
-    if provider not in ("jan", "puter"):
+    if provider not in ("jan", "puter", "gemini"):
         raise PuterError("Unknown AI backend.")
     atomic_write(preferences_path().with_name("ai.json"), json.dumps({"provider": provider}) + "\n")
 

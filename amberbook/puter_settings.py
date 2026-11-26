@@ -26,18 +26,20 @@ class BackendSettings(ModalScreen[str | None]):
                 "Jan: local server, unchanged default.\n"
                 "Puter: cloud sign-in; questions, chat context and attached writing leave this computer.\n"
                 "Puter has a free allowance, then user-paid usage and rate limits.\n\n"
+                "Gemini: Google API key; requires cloud consent and Free-tier confirmation.\n"
                 "Switching backends clears this chat and attachments.",
                 markup=False,
             )
             yield ListView(
                 ListItem(Label("Jan — local", markup=False), name="jan"),
                 ListItem(Label("Puter — optional cloud", markup=False), name="puter"),
+                ListItem(Label("Gemini — Google API key", markup=False), name="gemini"),
                 id="backend-options",
             )
             yield Button("Cancel", id="backend-cancel")
 
     def on_mount(self):
-        self.query_one(ListView).index = 1 if self.current == "puter" else 0
+        self.query_one(ListView).index = ("jan", "puter", "gemini").index(self.current)
         self.query_one(ListView).focus()
 
     @on(ListView.Selected)

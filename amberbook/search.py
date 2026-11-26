@@ -4,6 +4,7 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass
 
+from .citations import replace_citations
 from .formatting import replace_spans, replacement_alignments, styles_at
 
 
@@ -64,6 +65,9 @@ def replace_all(book, matches, replacement):
             )
             chapter.alignments = replacement_alignments(
                 chapter.text, chapter.alignments, match.start, match.end, replacement
+            )
+            chapter.citations = replace_citations(
+                chapter.citations, match.start, match.end, len(replacement)
             )
             chapter.text = chapter.text[: match.start] + replacement + chapter.text[match.end :]
             count += 1

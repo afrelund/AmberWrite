@@ -12,6 +12,7 @@ from amberbook.crt_theme import (
     PANEL,
     RAISED,
     TITLE_BAR,
+    amber_crt_theme,
 )
 from amberbook.jan import JanConfig
 from amberbook.terminal import TerminalConfig, terminal_command
@@ -61,6 +62,7 @@ def test_kitty_crt_palette_does_not_change_font_or_other_windows(tmp_path):
 def test_stylesheet_crt_palette_matches_python_constants():
     stylesheet = Path(__file__).resolve().parents[1] / "amberbook/style.tcss"
     css = stylesheet.read_text()
-    assert f"$crt-amber: {AMBER};" in css
-    assert f"$crt-bright: {BRIGHT};" in css
+    assert amber_crt_theme().variables["crt-amber"] == AMBER
+    assert amber_crt_theme().variables["crt-bright"] == BRIGHT
+    assert "$crt-amber:" not in css
     assert f"$crt-black: {BLACK};" in css

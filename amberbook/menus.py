@@ -70,18 +70,23 @@ MENUS = [
             ("Writing companion", "F12", "companion"),
             ("Terminal font…", "", "terminal_font"),
             ("Editor word suggestions on/off", "", "toggle_autocomplete"),
+            ("Zotero citations…", "Alt+Z", "zotero"),
+            ("Theme…", "", "choose_theme"),
         ],
     ),
     (
         "Tools",
         [
             ("Check spelling…", "F7", "spell"),
+            ("Add to personal dictionary…", "", "add_dictionary_word"),
             ("Dictionary…", "F8", "dictionary"),
             ("Thesaurus…", "F9", "thesaurus"),
             ("Writing companion", "F12", "companion"),
             ("Jan settings…", "", "jan_settings"),
             ("AI backend…", "", "ai_backend"),
             ("Active AI settings…", "", "ai_settings"),
+            ("Gemini API key/settings…", "", "gemini_settings"),
+            ("Zotero citations…", "Alt+Z", "zotero"),
         ],
     ),
     (

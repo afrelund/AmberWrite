@@ -17,6 +17,7 @@ def test_defaults_legacy_and_invalid_preferences():
         "show_page": True,
         "book_width": "6x9",
         "editor_autocomplete": True,
+        "theme": "amber",
     }
     path = preferences_path()
     path.parent.mkdir(parents=True)
@@ -25,6 +26,7 @@ def test_defaults_legacy_and_invalid_preferences():
         "show_page": False,
         "book_width": "6x9",
         "editor_autocomplete": True,
+        "theme": "amber",
     }
     save_preferences(False, "5x8")
     save_preferences(True)
@@ -32,6 +34,7 @@ def test_defaults_legacy_and_invalid_preferences():
         "show_page": True,
         "book_width": "5x8",
         "editor_autocomplete": True,
+        "theme": "amber",
     }
     path.write_text('{"show_page": false, "book_width": []}')
     assert load_preferences()["book_width"] == "6x9"
@@ -81,7 +84,7 @@ async def test_all_widths_preview_resize_and_theme(tmp_path):
     app = Amberbook(tmp_path / "all.amber.json", Book())
     async with app.run_test(size=(150, 36)) as pilot:
         assert app.editor.styles.background.hex == "#000000"
-        for selector in ("#masthead", "#menubar", "#sidebar", "#status", "Footer"):
+        for selector in ("#masthead", "#menubar", "#sidebar", "#status"):
             assert app.query_one(selector).styles.background.hex != "#000000"
         await pilot.press(*("The amber story " * 8))
         text = app.editor.text

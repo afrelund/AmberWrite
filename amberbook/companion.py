@@ -4,6 +4,7 @@ import asyncio
 import re
 from dataclasses import replace
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -11,12 +12,14 @@ from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, Select, Static, TextArea
 
+from .gemini import GeminiClient, GeminiConfig, GeminiCredentials
 from .jan import (
     MAX_ATTACHMENT,
     JanClient,
     JanConfig,
     JanError,
     build_messages,
+    display_text,
     web_search,
 )
 from .puter import PuterClient, PuterConfig, load_provider, save_provider
@@ -128,6 +131,8 @@ class Companion(Vertical):
         self.config = JanConfig.load()
         self.provider = load_provider()
         self.puter_config = PuterConfig.load()
+        self.gemini_config = GeminiConfig.load()
+        self.gemini_credentials = GeminiCredentials()
         self.history: list[tuple[str, str]] = []
         self.transcript: list[str] = []
         self.attachment = ""
@@ -139,29 +144,38 @@ class Companion(Vertical):
         self.epoch = 0
 
     def compose(self) -> ComposeResult:
-        yield Label("WRITING COMPANION", id="ai-title", classes="section-label")
+        yield Label("AI", id="ai-title", classes="section-label")
         with Horizontal(classes="ai-controls"):
             yield Button("Settings", id="ai-settings")
             yield Button("Backend", id="ai-backend")
             yield Button("Clear", id="ai-clear")
             yield Button("Close", id="ai-close")
         yield Static(
-            "Local Jan model. Chat stays in memory.\nWeb search sends only your question to Exa.",
+            "",
             id="ai-privacy",
             markup=False,
         )
         with VerticalScroll(id="ai-scroll"):
             yield Static(
-                "Ask about ideas, wording, structure or characters.",
+                "Ask about clarity, accuracy or teaching.",
                 id="ai-transcript",
                 markup=False,
             )
         with Horizontal(classes="ai-controls"):
-            yield Button("Attach selection", id="ai-attach")
+            yield Button(
+                "Select text",
+                id="ai-attach",
+                tooltip="Highlight writing for review. Alt+A attaches the selection while AI is open.",
+            )
             yield Button("Remove", id="ai-remove")
+            yield Checkbox(
+                "Web",
+                value=False,
+                id="ai-web",
+                tooltip="Optional web search: only your question goes to Exa; sources go to the selected AI.",
+            )
         yield TextArea("", read_only=True, show_cursor=False, id="ai-attachment")
-        yield Checkbox("Web search (online)", value=False, id="ai-web")
-        yield Input(placeholder="Ask a writing question; Enter sends", id="ai-question")
+        yield Input(placeholder="Ask about your content; Enter sends", id="ai-question")
         with Horizontal(classes="ai-controls"):
             yield Button("Send", id="ai-send", variant="primary")
             yield Button("Stop", id="ai-stop", disabled=True)
@@ -170,27 +184,49 @@ class Companion(Vertical):
 
     def on_mount(self) -> None:
         self.query_one("#ai-attachment").display = False
+        self.query_one("#ai-remove").display = False
+        self.busy(False)
         self.refresh_provider_ui()
-        model = self.puter_config.model if self.provider == "puter" else self.config.model
-        self.status(f"Model: {model}" if model else "Open Settings to configure this backend.")
+        model = self.selected_model
+        self.status(
+            f"Nonfiction · {model}"
+            if model
+            else "Nonfiction help. Open Settings to choose a model."
+        )
+
+    def selection_available(self, available):
+        self.query_one("#ai-attach", Button).label = (
+            "Attach selection" if available else "Select text"
+        )
 
     @property
     def provider_name(self):
-        return "Puter cloud" if self.provider == "puter" else "Jan"
+        return {"puter": "Puter cloud", "gemini": "Gemini", "jan": "Jan"}[self.provider]
+
+    @property
+    def selected_model(self):
+        return {
+            "jan": self.config.model,
+            "puter": self.puter_config.model,
+            "gemini": self.gemini_config.model,
+        }[self.provider]
 
     def refresh_provider_ui(self):
-        self.query_one("#ai-title", Label).update(
-            "WRITING COMPANION · " + self.provider_name.upper()
-        )
-        privacy = (
-            "PUTER CLOUD: chat and attached writing leave this computer.\n"
-            "Free allowance/rate limits apply; costs may apply."
-            if self.provider == "puter"
-            else "Jan: choose a LOCAL model. Chat stays in memory."
-        )
-        self.query_one("#ai-privacy", Static).update(
-            privacy + "\nOptional web search sends your question to Exa."
-        )
+        self.query_one("#ai-title", Label).update("AI · " + self.provider_name)
+        privacy = {
+            "puter": "CLOUD · Chat/excerpts go to Puter.\nAllowance/credits apply.",
+            "gemini": "CLOUD · Google may use/review chats.\nFree tier requires billing disabled.",
+            "jan": "Jan: choose a LOCAL model.",
+        }[self.provider]
+        if self.query_one("#ai-web", Checkbox).value:
+            privacy += "\nWeb search sends your question to Exa."
+        self.query_one("#ai-privacy", Static).update(privacy)
+
+    @on(Checkbox.Changed, "#ai-web")
+    def web_changed(self, event):
+        event.stop()
+        if self.is_mounted and self.query("#ai-title") and self.query("#ai-privacy"):
+            self.refresh_provider_ui()
 
     def switch_provider(self, provider):
         if provider == self.provider:
@@ -207,17 +243,43 @@ class Companion(Vertical):
     def render_chat(self) -> None:
         # Session transcripts are deliberately bounded and never written to disk.
         self.transcript = self.transcript[-20:]
-        rendered = "\n\n".join(self.transcript)[-60000:]
+        rendered = Text(style="not bold")
+
+        def append_block(text, style="not bold"):
+            if rendered:
+                rendered.append("\n\n")
+            rendered.append(display_text(text), style=style)
+
+        for entry in self.transcript:
+            speaker, separator, body = entry.partition("\n")
+            if speaker == "YOU" and separator:
+                append_block(body, "bold")
+            elif speaker in ("JAN", "PUTER CLOUD", "GEMINI") and separator:
+                append_block(body)
+            elif speaker == "WEB SOURCES" and separator:
+                append_block("Sources", "dim not bold")
+                rendered.append("\n" + display_text(body), style="not bold")
+            elif speaker.startswith(("PARTIAL REPLY", "STOPPED REPLY")) and separator:
+                append_block("Partial reply", "dim not bold")
+                rendered.append("\n" + display_text(body), style="not bold")
+            else:
+                append_block(entry)
         if self.pending:
-            rendered += "\n\n" + self.provider_name.upper() + "\n" + self.pending
-        self.query_one("#ai-transcript", Static).update(rendered or "Ask a writing question.")
+            append_block(self.pending)
+        self.query_one("#ai-transcript", Static).update(
+            rendered[-60000:]
+            if rendered
+            else Text("Ask about clarity, accuracy or teaching.", style="not bold")
+        )
         self.query_one("#ai-scroll", VerticalScroll).scroll_end(animate=False)
 
     def busy(self, running: bool) -> None:
         self.query_one("#ai-send", Button).disabled = running
         self.query_one("#ai-stop", Button).disabled = not running
+        self.query_one("#ai-stop", Button).display = running
         self.query_one("#ai-settings", Button).disabled = running
         self.query_one("#ai-insert", Button).disabled = running or not self.last_answer
+        self.query_one("#ai-insert", Button).display = not running and bool(self.last_answer)
 
     @on(Input.Submitted, "#ai-question")
     @on(Button.Pressed, "#ai-send")
@@ -232,6 +294,13 @@ class Companion(Vertical):
             return
         if self.provider == "jan" and not self.config.model:
             self.status("Open Settings → Refresh models and select a local Jan model first.")
+            return
+        if self.provider == "gemini" and (
+            not self.gemini_config.allow_cloud or not self.gemini_config.free_tier_confirmed
+        ):
+            self.status(
+                "Open Gemini Settings, enter a key, and confirm cloud consent and Free tier."
+            )
             return
         try:
             build_messages(self.history, question)
@@ -273,11 +342,12 @@ class Companion(Vertical):
                     f"{self.provider_name} is replying…"
                     + (" " + " ".join(notices) if notices else "")
                 )
-                client = (
-                    PuterClient(self.puter_config)
-                    if self.provider == "puter"
-                    else JanClient(self.config)
-                )
+                if self.provider == "puter":
+                    client = PuterClient(self.puter_config)
+                elif self.provider == "gemini":
+                    client = GeminiClient(self.gemini_config, self.gemini_credentials)
+                else:
+                    client = JanClient(self.config)
                 async for chunk in client.stream(messages):
                     if self.epoch != epoch:
                         return
@@ -330,8 +400,8 @@ class Companion(Vertical):
                 self.transcript.append("STOPPED REPLY (not saved to chat history)\n" + self.pending)
                 self.pending = ""
             self.status(
-                "Stopped local output. Puter generation/billing may continue."
-                if self.provider == "puter"
+                f"Stopped local output. {self.provider_name} generation/billing may continue."
+                if self.provider in ("puter", "gemini")
                 else "Stopped this request. Jan remains running."
             )
             self.busy(False)
@@ -358,6 +428,7 @@ class Companion(Vertical):
         self.attachment = text[:MAX_ATTACHMENT]
         self.query_one("#ai-attachment", TextArea).load_text(self.attachment)
         self.query_one("#ai-attachment").display = True
+        self.query_one("#ai-remove").display = True
         self.status(
             f"Attached {len(self.attachment):,} characters for {self.provider_name}."
             + (" Selection was shortened." if len(text) > MAX_ATTACHMENT else "")
@@ -368,6 +439,7 @@ class Companion(Vertical):
         self.attachment = ""
         self.query_one("#ai-attachment", TextArea).load_text("")
         self.query_one("#ai-attachment").display = False
+        self.query_one("#ai-remove").display = False
 
     @on(Button.Pressed, "#ai-attach")
     def attach(self) -> None:
@@ -394,3 +466,4 @@ class Companion(Vertical):
         self.epoch += 1
         if self.generation_task:
             self.generation_task.cancel()
+        self.gemini_credentials.forget()

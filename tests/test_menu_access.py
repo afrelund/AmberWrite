@@ -130,26 +130,30 @@ async def test_f10_and_direct_alt_shortcuts_keep_working(tmp_path):
         assert not app.editor.text
 
 
-async def test_keyboard_help_footer_is_separate_uppercase_and_clickable(tmp_path):
+@pytest.mark.parametrize("size", [(220, 40), (65, 24)])
+async def test_only_word_count_status_bar_at_bottom_and_shortcuts_work(tmp_path, size):
     app = Amberbook(tmp_path / "footer.amber.json", Book())
-    async with app.run_test(size=(220, 40)) as pilot:
+    async with app.run_test(size=size) as pilot:
         await pilot.press(*"Keep this text.")
         await pilot.pause()
-        footer = app.query_one(Footer)
-        assert footer.display
-        assert footer.region.y == app.size.height - 1
-        assert app.editor.content_region.bottom <= footer.region.y
-        hints = {hint.key: hint for hint in footer.query("FooterKey")}
-        for key in ("f1", "f5", "f7", "f8", "f9", "f10", "f12"):
-            assert hints[key].key_display == key.upper()
-        assert not {"alt", "left_alt", "right_alt"} & hints.keys()
-        await pilot.click(hints["f5"])
+        assert not app.query(Footer)
+        assert not app.query("FooterKey")
+        status = app.query_one("#status")
+        assert status.display
+        assert status.region.height == 1
+        assert status.region.bottom == app.size.height
+        assert app.editor.content_region.bottom <= status.region.y
+        assert "3 chapter words" in str(status.content)
+        assert "3 book words" in str(status.content)
+        await pilot.press("f10", "escape")
+        assert not app.query(Footer)
+        assert status.region.bottom == app.size.height
+        await pilot.press("f5")
         await pilot.pause()
         assert app.showing_preview
         assert app.editor.text == "Keep this text."
-        await pilot.press("f5")
-        await pilot.pause()
-        save = next(hint for hint in footer.query("FooterKey") if hint.key == "ctrl+s")
-        await pilot.click(save)
+        await pilot.press("f5", "ctrl+s")
         await pilot.pause()
         assert Book.load(app.path)[0].chapters[0].text == "Keep this text."
+        assert status.region.bottom == app.size.height
+        assert "Saved" in str(status.content)

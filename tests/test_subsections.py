@@ -4,7 +4,7 @@ from dataclasses import asdict
 from unittest.mock import patch
 
 import pytest
-from textual.widgets import Input, ListView
+from textual.widgets import Input, Label, ListView
 
 from amberbook.app import Amberbook, Confirm, Prompt
 from amberbook.book import Book, atomic_write, word_count
@@ -226,3 +226,38 @@ async def test_parent_deletion_removes_subsections_after_snapshot(tmp_path):
         assert all(section.id != scene.id for section in book.iter_sections())
         revision = app.history_store.revisions()[0][0]
         assert app.history_store.read(revision.path)[1].get_section(scene.id).text == scene.text
+
+
+@pytest.mark.parametrize("size", [(140, 38), (75, 26)])
+@pytest.mark.parametrize("number", [1, 12])
+async def test_subsection_title_wraps_beside_number_with_hanging_indent(tmp_path, size, number):
+    book = Book()
+    for _ in range(number - 1):
+        book.add_chapter("Chapter")
+    parent = book.chapters[-1]
+    for _ in range(number - 1):
+        book.add_subsection(parent.id, "Short title")
+    section = book.add_subsection(parent.id, "Understanding the foundations of educational writing")
+    section.text = "Selected subsection."
+    app = Amberbook(tmp_path / "wrapped-outline.amber.json", book)
+    async with app.run_test(size=size) as pilot:
+        if not app.query_one("#sidebar").display:
+            await pilot.press("f6")
+        listing = app.query_one("#chapters", ListView)
+        item = next(item for item in listing.children if item.name == section.id)
+        item.scroll_visible(animate=False)
+        await pilot.pause()
+        prefix = item.query_one(".subsection-number", Label)
+        title = item.query_one(".subsection-title", Label)
+        assert str(prefix.content) == f"{number}.{number}  "
+        assert prefix.region.y == title.region.y
+        assert title.region.x == prefix.region.right
+        assert prefix.region.height == 1
+        assert title.region.height > 1
+        assert item.region.height == title.region.height
+        assert title.region.right <= item.content_region.right
+        assert title.render_line(0).text.strip()
+        assert title.render_line(1).text.strip()
+        await pilot.click(title, offset=(1, 1))
+        assert app.chapter_id == section.id
+        assert app.editor.text == "Selected subsection."

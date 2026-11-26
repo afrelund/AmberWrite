@@ -3,6 +3,7 @@ import threading
 from unittest.mock import Mock
 
 import pytest
+from textual.strip import Strip
 from textual.widgets import Button, Input, ListView, Tabs
 from textual.widgets.text_area import Selection
 
@@ -199,7 +200,19 @@ async def test_search_field_left_alignment_and_spacing(tmp_path, key, size):
         field = panel.query_one("#word-query", Input)
         privacy = panel.query_one("#word-privacy")
         search = panel.query_one("#word-search")
-        assert field.region.x == privacy.region.x == panel.content_region.x
+        assert field.region.x == panel.content_region.x
+        assert field.content_region.x == privacy.content_region.x == panel.content_region.x + 1
+        assert field.content_region.x == panel.query_one("#word-status").content_region.x
+
+        def assert_borders_visible():
+            y = field.region.y + 1
+            rendered = app.screen._compositor.render_full_update()
+            row = Strip.join(rendered.strips[y])
+            for x in (field.region.x, field.region.right - 1):
+                assert app.screen.get_widget_at(x, y)[0] is field
+                assert row.crop(x, x + 1).text.strip()
+
+        assert_borders_visible()
         assert field.styles.text_align == "left"
         assert field.styles.padding.left == field.styles.padding.right == 0
         assert field.region.y >= privacy.region.bottom + 1
@@ -209,8 +222,12 @@ async def test_search_field_left_alignment_and_spacing(tmp_path, key, size):
         await pilot.pause()
         suggestions = panel.query_one("#word-suggestions")
         assert suggestions.display
-        assert field.region.x == suggestions.region.x == privacy.region.x
+        assert field.content_region.x == suggestions.region.x == privacy.content_region.x
         assert field.region.y >= privacy.region.bottom + 1
         assert suggestions.region.y >= field.region.bottom + 1
         assert field.region.right <= panel.content_region.right
         assert field.has_focus
+        search.focus()
+        await pilot.pause()
+        assert field.content_region.x == privacy.content_region.x
+        assert_borders_visible()

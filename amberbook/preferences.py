@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from .book import atomic_write
+from .crt_theme import THEME_LABELS
 
 BOOK_WIDTHS = {
     "5x8": ('5 × 8" — Pocket paperback', 42),
@@ -26,7 +27,12 @@ def preferences_path() -> Path:
 
 
 def load_preferences() -> dict:
-    preferences = {"show_page": True, "book_width": DEFAULT_WIDTH, "editor_autocomplete": True}
+    preferences = {
+        "show_page": True,
+        "book_width": DEFAULT_WIDTH,
+        "editor_autocomplete": True,
+        "theme": "amber",
+    }
     try:
         value = json.loads(preferences_path().read_text(encoding="utf-8"))
         if isinstance(value, dict):
@@ -34,6 +40,8 @@ def load_preferences() -> dict:
                 preferences["show_page"] = value["show_page"]
             if isinstance(value.get("editor_autocomplete"), bool):
                 preferences["editor_autocomplete"] = value["editor_autocomplete"]
+            if isinstance(value.get("theme"), str) and value["theme"] in THEME_LABELS:
+                preferences["theme"] = value["theme"]
             if isinstance(value.get("book_width"), str) and value["book_width"] in BOOK_WIDTHS:
                 preferences["book_width"] = value["book_width"]
     except (OSError, ValueError):
@@ -42,12 +50,20 @@ def load_preferences() -> dict:
 
 
 def save_preferences(
-    show_page: bool, book_width: str | None = None, *, editor_autocomplete: bool | None = None
+    show_page: bool,
+    book_width: str | None = None,
+    *,
+    editor_autocomplete: bool | None = None,
+    theme: str | None = None,
 ) -> None:
     preferences = load_preferences()
     preferences["show_page"] = show_page
     if editor_autocomplete is not None:
         preferences["editor_autocomplete"] = editor_autocomplete
+    if theme is not None:
+        if theme not in THEME_LABELS:
+            raise ValueError("Unknown application theme.")
+        preferences["theme"] = theme
     if book_width is not None:
         if book_width not in BOOK_WIDTHS:
             raise ValueError("Unknown book-width preset.")

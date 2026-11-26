@@ -2,13 +2,17 @@
 A terminal writing studio with warm amber/brown menus, a black writing area, and live paragraph alignment.
 
 ## Amber CRT appearance
-AMBERWRITE uses an amber-phosphor CRT-inspired palette: orange-amber prose, brighter amber headings and block cursor, dimmer amber hints, and near-black warm panels. The writing area stays true black; menus, chapter navigation, dialogs and AI chat keep subtle warm backgrounds.
+AMBERWRITE uses a CRT-inspired palette: amber manuscript text, yellow linked Zotero citations, brighter amber headings and block cursor, dimmer amber hints, and near-black warm panels. The writing area stays true black; menus, chapter navigation, dialogs and AI chat keep subtle warm backgrounds.
 
-Dropdowns, checkboxes, scrollbars and notifications use the same amber theme rather than default blue accents. There is no artificial flicker, scanline overlay or blur over your writing.
+Choose **View → Theme…** to select **Amber**, **Red**, **White**, **Green**, or **Color**. Amber preserves the original appearance; Red, White, and Green use matching CRT text and tinted panels on a black writing surface. White means white text on black, not a white page. Color combines neutral writing text with blue panels, teal menu accents, and warm headings. Click a choice or press Enter to apply it immediately; Escape/Cancel keeps the current theme.
 
-The title strip uses a slightly lighter warm brown than the menu strip, so the book title and menu row are visually distinct. Live proofreading uses red only to flag possible writing mistakes.
+Your selection is remembered in `~/.config/amberwrite/display.json` (honoring `XDG_CONFIG_HOME`) across books and launches. Theme changes do not alter manuscript text, saved formatting, cursor/selection, undo history, or exports. Spelling stays pure red, grammar stays blue and underlined, and linked citations stay yellow in every theme. The Red theme uses a softer red for ordinary text so spelling warnings remain distinct.
 
-Dedicated Kitty launches also receive an amber ANSI palette, opaque background, selection colors and a steady block cursor. Overrides apply only to AMBERWRITE's Kitty process, not your global Kitty configuration. Your saved font family and size are unchanged. Reopen AMBERWRITE from the launcher to apply the updated terminal colors.
+Dropdowns, checkboxes, scrollbars and notifications follow the selected application palette. There is no artificial flicker, scanline overlay or blur over your writing.
+
+The title strip and menu strip use distinct background shades (warm brown in Amber). Live proofreading uses red for spelling errors and blue underlining for grammar warnings.
+
+Dedicated Kitty launches also receive colors matching the saved theme, an opaque background, selection colors and a steady block cursor. Overrides apply only to AMBERWRITE's Kitty process, not your global Kitty configuration. Your saved font family and size are unchanged. App colors switch immediately; colors outside the app's painted area use the saved palette on the next dedicated Kitty launch.
 
 ## Install on Ubuntu
 Requires Python 3.11 or newer. From a copy or clone of this repository, open a terminal in the project directory.
@@ -30,7 +34,7 @@ python3 -m venv .venv
 
 The `-e` installation uses this checkout directly: source changes take effect on the next launch. No activation or system-wide Python installation is needed. Alternatively, run `./run` from the checkout. To make `amberwrite` available in the current shell, activate the environment with `source .venv/bin/activate`.
 
-Install the desktop-menu entry and amber book icon:
+Install the desktop-menu entry and vintage terminal-computer icon:
 
 ```bash
 python3 install-launcher.py
@@ -46,7 +50,7 @@ On the original installation, run `amberwrite`, `~/.local/bin/amberwrite` or `~/
 The default book is `~/Documents/Amberbook/my-book.amber.json`. Pass another path to open or create a different book, for example `amberbook ~/Documents/my-novel.amber.json`.
 
 ## Application launcher
-Search for **AMBERWRITE** in your application launcher. Its amber book icon opens the app in your chosen terminal (the system default unless Kitty is enabled below). The desktop entry keeps its original identifier, preserving existing dock pins.
+Search for **AMBERWRITE** in your application launcher. Its terminal-monitor icon—with **WRITE** in amber above the screen—opens the app in your chosen terminal (the system default unless Kitty is enabled below). The desktop entry keeps its original identifier, preserving existing dock pins.
 
 To reinstall the launcher after moving this project, run `python3 install-launcher.py` from the project directory. The app's virtual environment must already be installed.
 
@@ -104,14 +108,14 @@ Select a sidebar entry to edit it. **F3** renames the selected chapter/subsectio
 
 Markdown exports subsection headings as `###`; HTML uses `<h3>` within the parent chapter, without an extra printed page break for each subsection.
 
-Books containing subsections use **format version 4**. Before upgrading an existing file, AMBERWRITE preserves the original once in `<book-file>.pre-v4.bak`. **Do not open version-4 books in older AMBERWRITE releases**, which cannot preserve subsections. Existing version 1–3 books remain readable; books that have never used subsections can continue to save as version 3.
+Books containing subsections use **format version 4**, or **version 5** when linked Zotero citations are present. Before upgrading an existing file, AMBERWRITE preserves the original once in `<book-file>.pre-v4.bak` or `.pre-v5.bak` as appropriate. **Do not open these books in older AMBERWRITE releases**, which cannot preserve their newer metadata. Existing version 1–3 books remain readable; books that have never used subsections or citations can continue to save as version 3.
 
 ## Menus, pages and live alignment
 Click **File, Edit, Format, Chapters, View, Tools or Help**, or press **F10**. Use Left/Right to switch menus, Up/Down to choose, Enter to activate and Escape to return to writing. Alt+F/E/O/C/V/T/H opens the corresponding menu. Menus restore your cursor and selection.
 
 On terminals that report a standalone Alt press (including compatible Kitty keyboard-protocol terminals), tap **Alt** to reveal underlined access letters: **F**ile, **E**dit, F**o**rmat, **C**hapters, **V**iew, **T**ools and **H**elp. Then press the letter to open that menu, or press Alt again/Escape to cancel. Access letters are always underlined while a menu is open. Some terminals do not send Alt by itself; use **F10** to reveal the menu letters and navigate, or use the direct **Alt+letter** shortcuts. No terminal-wide settings are changed.
 
-The shortcuts along the bottom are the **keyboard-help footer**, separate from the status bar and manuscript. They show available commands and can be clicked; function-key names stay uppercase (for example **F7**, **F10**, **F12**). Revealing menu access letters does not add extra Alt-key hints to this footer or insert text into your book.
+The bottom row is the **word-count/status bar**. There is no shortcut-help footer. Keyboard shortcuts still work; use **F1** for the keyboard guide or the top menus to discover commands.
 
 **F11** toggles the page outline versus an edge-to-edge writing canvas. This preference is remembered in `~/.config/amberwrite/display.json` (or under `XDG_CONFIG_HOME`).
 
@@ -135,6 +139,7 @@ Justification stretches word spacing on wrapped rows, leaving the final row of e
 - **Ctrl+Z / Ctrl+Y:** undo / redo in the editor.
 - **F7:** offline spelling manager. Select an occurrence, enter a correction, then Replace (one) or Replace all (that word throughout the chapter). Ignore word applies to the book. The manager stays open so you can select another error; Escape/Close returns to writing.
 - **F8 / F9:** open the right-side Dictionary / Thesaurus tab. Select a word first to prefill the search box, or enter one there; Search/Enter performs the lookup.
+- **Alt+Z:** open the local Zotero citation search panel (also **Tools/View → Zotero citations…**).
 - **Ctrl+S:** save. Autosave also runs every three seconds.
 - **Ctrl+Shift+S:** Save As. Choose a new path to save a separate book and continue editing it.
 - **Ctrl+N / Ctrl+O:** new / open book by file path.
@@ -142,12 +147,16 @@ Justification stretches word spacing on wrapped rows, leaving the final row of e
 - **Ctrl+Q:** save and quit. A failed save leaves the app open.
 - **F1:** full keyboard guide. **Escape:** close a dialog.
 
-Mouse selection and menus also work. Some terminals intercept shortcuts; the menu bar and footer provide clickable actions.
+Mouse selection and menus also work. Some terminals intercept shortcuts; the top menu bar provides clickable actions.
 
 ## Live spelling and basic grammar
-After a short typing pause, possible spelling mistakes turn **red** and basic grammar issues receive **red underlining** in the live editor. The word at your typing cursor remains unmarked until you finish it with a space/punctuation or move away. Correcting text clears old marks immediately and checks it again in the background.
+After a short typing pause, possible spelling mistakes turn **red** and basic grammar issues receive **blue underlining** in the live editor. Ordinary manuscript text follows the selected theme (**amber** by default); linked Zotero citations are **yellow**. These display colors do not change saved formatting or export colors. Editing inside a linked citation turns it into ordinary text; Undo restores its link and yellow color. Proofreading warnings take precedence over citation color where they overlap.
+
+Confirmed warnings stay visible while you write elsewhere or move the cursor into a marked word. Edits move highlights with their text instead of clearing the chapter. Only changed paragraphs are rechecked after a short pause, and a bounded session-only spelling cache avoids repeated Aspell checks for unchanged words. An edited word keeps its warning until the recheck confirms the correction; deleting it, ignoring it, or adding it to your personal dictionary removes the spelling warning. New words are checked after the typing pause. Undo/redo preserves unaffected warnings, and chapter/book loads start a fresh check. F7 still explicitly checks the full chapter.
 
 Spelling uses installed Aspell with US English and respects the book’s ignored words. Press **F7** for spelling suggestions, replacement, or Ignore word. If Aspell is missing or fails, a single warning appears per session; basic grammar checks still work.
+
+In the **F7 spelling manager**, select a word and click **Add to dictionary** to accept that spelling across all books and future sessions. Alternatively, highlight a word (or place the cursor in it) and choose **Tools → Add to personal dictionary…**; you can also enter a new word in that dialog. Entries are case-insensitive, support letters and apostrophes, and are stored locally in `~/.config/amberwrite/dictionary.json` (honoring `XDG_CONFIG_HOME`). No online dictionary or system Aspell files are modified. **Ignore word** still applies only to the current book. Adding a word removes spelling warnings, not grammar warnings, and does not change manuscript text.
 
 Grammar checking is deliberately limited to repeated words, a small set of unambiguous **a/an** cases, and simple pronoun/verb agreement (such as “she are”). It is not a full grammar engine and can flag intentional repetition or dialogue. It does not automatically rewrite anything or offer grammar replacements.
 
@@ -171,6 +180,27 @@ Both word lists work offline from the system English dictionary (`/usr/share/dic
 Choose **File → Save As…** or press **Ctrl+Shift+S**, enter a new book path, and press Enter/OK. AMBERWRITE adds `.amber.json` when needed, saves all chapters, title/author, formatting and ignored words, then directs subsequent saves to the new file. Your current chapter, cursor/selection and undo history remain in place.
 
 Existing destinations are never overwritten; choose another name to create a copy. Cancelling or a failed save leaves the current book path unchanged. The new copy starts its own version-history folder; earlier snapshots remain beside the original book. Save As does not force an additional save to the original file.
+
+## Local Zotero citations
+This first-stage integration searches **Zotero Desktop 10 or newer** and inserts individual, formatted in-text citations with saved source links. It uses the local **My Library** only, not Zotero’s online API or group libraries.
+
+1. Open Zotero. In **Settings → Advanced**, enable **Allow other applications on this computer to communicate with Zotero**. AMBERWRITE does not change this setting automatically.
+2. Open **Tools → Zotero citations…**, **View → Zotero citations…**, or press **Alt+Z**.
+3. Enter an author, title, or year, then press **Search/Enter**. An empty query lists sources. Previous/Next pages through results; typing alone does not search.
+4. Choose a source and review its citation preview. The style selector offers **APA**, **MLA**, and **Chicago author-date**, using Zotero’s installed CSL styles. Missing styles or unavailable sources show an error instead of inserting guessed text.
+5. Place the manuscript cursor where the citation belongs, then click **Insert citation**. Selected prose is preserved; the citation is inserted at the active writing cursor, with separating spaces where needed. Undo/redo includes the citation and its source link.
+
+Zotero shares the right-side space with dictionary/thesaurus tools and AI chat. Escape/Close returns to writing. On narrow terminals the panel fills the workspace and closes after insertion so the new citation is visible. Manuscript editing shortcuts are suppressed while you type in the Zotero search field. The bottom word-count/status bar is unchanged.
+
+All Zotero requests are read-only and restricted to `http://127.0.0.1:23119/api/`, with proxies and redirects disabled. No API key, Node helper, SQLite access, Zotero write permission, or cloud connection is required. Only explicit searches and source/style selections access Zotero; manuscript text is never sent. Results, formatter output, and cached source metadata are treated as untrusted text.
+
+Inserted citation text remains readable in the editor, preview, HTML/Markdown exports, and when Zotero is closed. Its source identity and minimal metadata are saved in the book, including chapters/subsections, Save As and history snapshots. Editing before/after a citation adjusts its linked range. **Editing within a citation unlinks that occurrence**, leaving ordinary text; Undo restores the link. Deleting a citation does not delete its source from Zotero. Unused cached source metadata may remain in the book for undo/history.
+
+Zotero’s formatted citation is imported as **plain text**; HTML-only typography is not carried over. This is not yet a document-aware citation processor: **automatic chapter/book bibliographies, multi-source clusters, page-number locators, footnotes, contextual disambiguation, automatic metadata updates, and document-wide style refresh are not implemented**. The style selector affects newly inserted citations, not existing ones. Review citations against your required style, especially where identical author/year citations need disambiguation.
+
+Books using citation metadata save as **version 5**. Before the first upgrade, `<book-file>.pre-v5.bak` preserves the original bytes once. Do not open version-5 books in older Amberwrite versions, which cannot preserve citation links. Versions 1–4 remain readable, and books without citation metadata retain their earlier format.
+
+If the panel reports **403**, enable the local-application setting above. If Zotero cannot be reached, start it and search again. Switching Zotero databases requires a fresh search; server/item identity checks prevent linking an item from the wrong database.
 
 ## Formatting and pages
 Bold, italic and underline are saved as character ranges, separately from plain prose, and are visible while editing. Styles can overlap and span multiple paragraphs. The status bar shows active **B/I/U** typing styles, or Plain. Undo/redo includes text, styles and paragraph alignment. Clipboard copies and AI attachments remain plain text.
@@ -198,7 +228,7 @@ Normal autosave still runs every three seconds and `.bak` remains the previous v
 Back up the book **and its history folder** separately for valuable work. Local snapshots are not protection against losing the disk. They are never automatically attached to AI chat.
 
 ## Storage and privacy
-Books are readable UTF-8 JSON. Saves use **version 3**, or **version 4** for books with subsections, with plain text, separate inline-formatting ranges and paragraph alignment. Versions 1 and 2 load by converting recognized paired bold/italic/underline markup; unmatched markers and unsupported structures are retained as literal text. Before the first migrated save, `<book-file>.pre-v3.bak` preserves the original bytes and is not overwritten by later saves or snapshot retention. Upgrading to version 4 similarly preserves `<book-file>.pre-v4.bak`.
+Books are readable UTF-8 JSON. Saves use **version 3**, **version 4** for subsections, or **version 5** for linked citations and cached Zotero source metadata, with plain text, separate inline-formatting ranges and paragraph alignment. Versions 1 and 2 load by converting recognized paired bold/italic/underline markup; unmatched markers and unsupported structures are retained as literal text. Before the first migrated save, `<book-file>.pre-v3.bak` preserves the original bytes and is not overwritten by later saves or snapshot retention. Upgrading to versions 4 or 5 similarly preserves `<book-file>.pre-v4.bak` or `<book-file>.pre-v5.bak`.
 
 **Do not open migrated books with older app versions.** Those releases cannot interpret version-3 styles and may attempt to fall back to an old `.bak`. Keep the protected migration backup if you need the original source.
 
@@ -223,9 +253,12 @@ No paid cloud account or cloud API key is required for local models. If you expl
 Only loopback server URLs are allowed. Requests ignore HTTP proxy environment variables and do not follow redirects. **Jan can route models to configured cloud providers**, so select a local model in Jan to keep inference on your computer; a loopback address alone cannot guarantee the model behind Jan is local.
 
 ### Chat and manuscript control
+- The AI is oriented toward **nonfiction, knowledge and educational books**: explanations, factual clarity, audience level, teaching structure, examples and exercises. It is instructed not to invent evidence or citations; independently verify important claims.
+- Answers default to **1–3 short, simple sentences** or a few short bullets. Ask a follow-up question for more, or explicitly request a detailed explanation or full rewrite. This shared instruction applies to Jan, Puter and Gemini; individual models may not follow it perfectly.
 - Type a question and press **Enter**, or click **Send**. Replies stream while you continue writing.
 - **Stop** closes this request; Jan remains running and controls whether any already-started inference stops immediately.
-- **Attach selection** explicitly includes highlighted manuscript text, with a visible attachment preview. Attachments are capped at 3,000 characters. **Remove** removes the pending attachment; **Clear** also forgets previous chat context.
+- Click **Select text** while AI is open, highlight manuscript text with the mouse or Shift+arrows, then click **Attach** or press **Alt+A**. If text is already highlighted, **Attach selection** attaches it directly. On narrow windows selection temporarily shows the editor, then restores chat. **Cancel/Escape** returns without changing an earlier attachment.
+- Attachments have a visible preview and are capped at 3,000 characters. Highlighting or attaching makes no AI request: text is shared with the selected backend only when you **Send**. The rest of the book is not automatically included. **Remove** removes the pending attachment; **Clear** also forgets previous chat context.
 - **Insert answer** explicitly inserts a completed answer at the writing cursor, without replacing selected prose. Undo it with **Ctrl+Z**. Return to the answer's original chapter before inserting it.
 - Follow-up context is bounded to recent conversation. Long histories are omitted with a notice, and a small-context model may still require shorter questions.
 - Chat is session-only and is not saved into the book. Opening another book clears chat/attachments and cancels the active request.
@@ -295,6 +328,37 @@ Puter does not automatically enable web access. The existing **Web search** chec
 - **Cancelled/truncated reply:** partial output is not inserted automatically or added as a successful chat turn.
 
 Tests use fake SDK responses and a local subprocess; they never authenticate a real account or spend AI credits. Real account sign-in and generation must be verified by the user.
+
+## Optional Gemini API companion
+Gemini is a third backend in the existing **F12** companion; Jan remains the local default. It uses Google's HTTPS API directly, not Gemini CLI or Antigravity, and cannot execute commands or read manuscript files. Whole-book text is never attached automatically.
+
+### Enter an API key privately
+1. In Google AI Studio, create a key in a **Free-tier project with billing disabled**. Revoke any key previously shared in chat, screenshots, or public files before creating a replacement.
+2. In AMBERWRITE choose **F12 → Backend → Gemini**, then **Settings**. **Tools → Gemini API key/settings…** also opens the dialog without changing the current backend.
+3. Paste the replacement into the **masked API-key field**. Existing keys are never prefilled or revealed. Changing the key clears the Free-tier confirmation so you can verify the new project's billing status.
+4. Leave **Remember securely in the desktop keyring** unchecked for a key kept only in this app session. Check it to use Ubuntu's desktop Secret Service, which may ask you to unlock your login keyring.
+5. Click **Test key / Refresh models** to validate access using only Google's model-list endpoint. No AI generation or manuscript data is involved. Choose an available model.
+6. Confirm **My Google project is Free tier; billing is disabled** and **Allow sending chat and attached excerpts to Google**, then click **Save**.
+
+**Test reply** makes an explicit generation request containing only “Reply with exactly: Gemini connection successful.” plus the writing-assistant system instruction. It includes no manuscript excerpts or conversation history and requires both consent checkboxes. The result is shown in settings, not inserted into the book. This consumes your project's API quota.
+
+If secure remembering is unavailable, session-only entry still works. To install the optional Secret Service support in a fresh checkout, use `.venv/bin/python -m pip install -e '.[gemini]'`. Only the supported desktop Secret Service backend is used—never an automatically selected plaintext backend. No account credential is stored by the installer.
+
+### Storage and key removal
+The API key is never written to book files, version-history snapshots, `gemini.json`, command arguments, or chat transcripts. The masked field suppresses ordinary value-bearing input-change/submission messages and disallows copying/cutting the secret back to the clipboard. Closing the dialog clears its input field. Session keys are discarded when the app exits; securely remembered keys remain in the desktop keyring under the app-specific Gemini entry.
+
+**Forget key** disables Gemini cloud use and removes this app's remembered/session key. It does **not** revoke the key at Google; revoke exposed keys in AI Studio. Environment-variable keys must also be unset externally. Unchecking Remember changes future usage to session-only; use Forget key to remove an older saved copy.
+
+For managed launches, `AMBERWRITE_GEMINI_API_KEY` or `GEMINI_API_KEY` can supply a key without using the field. An explicitly entered session key takes precedence, then an explicitly configured saved key, then the environment. The general-purpose `GOOGLE_API_KEY` variable is not used, avoiding accidental use of another application's project.
+
+### Free-tier billing and privacy
+The chooser is restricted to a maintained list of models Google currently lists with free-tier availability: Gemini 3.8 Flash, Gemini 3.6 Flash, and Gemini 3.5 Flash-Lite. Refresh intersects that list with models available to your key. The model-list API does not report pricing or prove your project is Free tier. **Those same models can incur charges on a paid project**, so keep billing disabled for free-only use and check current pricing/eligibility in AI Studio. AMBERWRITE does not enable billing, upgrade plans, purchase credits, automatically retry, switch models/providers, or continue truncated generations.
+
+Free quota, models, and regional eligibility can change. Google's unpaid-service terms allow input/output to be used for product improvement and potentially human review, subject to regional differences. Use only nonconfidential material; keep private writing with local Jan. See [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing) and [data-use terms](https://aistudio.google.com/docs/terms).
+
+Requests send only bounded chat context, your current question, explicitly attached excerpts, and any separately enabled web-search references. Google Search grounding, model-side tools, and file/agent operations are not enabled. The existing Web search checkbox remains separate and opt-in. **Stop** cancels local streaming; provider-side generation/quota consumption or billing might still continue. Only complete successful answers enter chat history or enable Insert answer.
+
+Settings in `~/.config/amberwrite/gemini.json` (honoring `XDG_CONFIG_HOME`) contain only model, cloud consent, Free-tier confirmation and secure-storage preference. Automated tests use dummy keys and mocked Google/desktop-keyring responses; no key posted in chat is used for testing.
 
 ## Future updates
 Save your work and quit AMBERWRITE before updating. Keep separate backups of valuable books; Git tracks the app, not manuscripts, model downloads, or personal settings.

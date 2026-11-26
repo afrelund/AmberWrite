@@ -6,7 +6,7 @@ and vertical navigation. This adapter targets the pinned Textual 8.2 API.
 """
 
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 from rich.cells import cell_len
@@ -16,6 +16,8 @@ from textual.strip import Strip
 from textual.widgets import TextArea
 from textual.widgets.text_area import Selection
 
+from .citations import CITATION_STYLES, MAX_CITATION, CitationSpan, clean_text, replace_citations
+from .crt_theme import YELLOW
 from .formatting import (
     STYLES,
     StyleSpan,
@@ -25,7 +27,13 @@ from .formatting import (
     styles_at,
     toggle_style,
 )
-from .proofreading import ERROR_RED, WORD, Issue
+from .proofreading import (
+    ERROR_RED,
+    GRAMMAR_BLUE,
+    Issue,
+    changed_range,
+    rebase_proofreading,
+)
 
 ALIGNMENTS = ("left", "center", "right", "justify")
 
@@ -88,6 +96,7 @@ class Snapshot:
     selection: Selection
     format_spans: list[StyleSpan]
     typing_styles: frozenset[str]
+    citations: list[CitationSpan] = field(default_factory=list)
 
 
 class AlignedTextArea(TextArea):
@@ -98,10 +107,11 @@ class AlignedTextArea(TextArea):
         Binding("escape", "dismiss_completion", show=False),
     ]
 
-    def __init__(self, *args, alignments=None, format_spans=None, **kwargs):
+    def __init__(self, *args, alignments=None, format_spans=None, citations=None, **kwargs):
         self.autocomplete = None
         self.alignments = list(alignments or [])
         self.format_spans = list(format_spans or [])
+        self.citations = list(citations or [])
         self.typing_styles = frozenset()
         self._keep_typing = False
         self._style_starts = [0]
@@ -110,6 +120,7 @@ class AlignedTextArea(TextArea):
         self._restoring = False
         self.proofreading_revision = 0
         self.proofreading_issues: tuple[Issue, ...] = ()
+        self.proofreading_dirty: tuple[tuple[int, int], ...] | None = None
         self._proofreading_rows: dict[int, list[Issue]] = {}
         super().__init__(*args, **kwargs)
         self._normalize_alignments()
@@ -127,25 +138,61 @@ class AlignedTextArea(TextArea):
         start = self._style_starts[line_index] if line_index < len(self._style_starts) else 0
         for span in slice_spans(self.format_spans, start, start + len(line)):
             line.stylize(" ".join(span.styles), span.start, span.end)
-        cursor_row, cursor_column = self.cursor_location
-        active = None
-        if line_index == cursor_row and self.selection.is_empty:
-            for word in WORD.finditer(self.document[line_index]):
-                if word.start() < cursor_column <= word.end():
-                    active = (start + word.start(), start + word.end())
-                    break
+        for citation in self.citations:
+            if citation.start < start + len(line) and citation.end > start:
+                line.stylize(
+                    YELLOW, max(0, citation.start - start), min(len(line), citation.end - start)
+                )
         for issue in self._proofreading_rows.get(line_index, ()):
-            if active and issue.start < active[1] and issue.end > active[0]:
-                continue
-            style = ERROR_RED + (" underline" if issue.kind == "grammar" else "")
+            style = GRAMMAR_BLUE + " underline" if issue.kind == "grammar" else ERROR_RED
             line.stylize(style, max(0, issue.start - start), min(len(line), issue.end - start))
         return line
 
     def clear_proofreading(self):
         self.proofreading_revision += 1
+        self.proofreading_dirty = None
         self.proofreading_issues = ()
         self._proofreading_rows = {}
         self._line_cache.clear()
+
+    def move_proofreading(self, text, start, end, inserted):
+        self.proofreading_revision += 1
+        issues, self.proofreading_dirty = rebase_proofreading(
+            self.proofreading_issues, self.proofreading_dirty, text, start, end, inserted
+        )
+        self.set_proofreading(issues)
+
+    def invalidate_dictionary(self, ignored):
+        skipped = {word.replace("’", "'").casefold() for word in ignored}
+        self.proofreading_dirty = None
+        self.set_proofreading(
+            tuple(
+                issue
+                for issue in self.proofreading_issues
+                if issue.kind != "spelling"
+                or self.text[issue.start : issue.end].replace("’", "'").casefold() not in skipped
+            )
+        )
+
+    def merge_proofreading(self, issues, regions, failed=()):
+        retained = [
+            issue
+            for issue in self.proofreading_issues
+            if not any(left < issue.end and right > issue.start for left, right in regions)
+            or (
+                issue.kind == "spelling"
+                and any(left < issue.end and right > issue.start for left, right in failed)
+            )
+        ]
+        self.set_proofreading(
+            tuple(
+                sorted(
+                    set(retained) | set(issues),
+                    key=lambda issue: (issue.start, issue.end, issue.kind),
+                )
+            )
+        )
+        self.proofreading_dirty = ()
 
     def set_proofreading(self, issues: tuple[Issue, ...]):
         self.proofreading_issues = issues
@@ -194,6 +241,7 @@ class AlignedTextArea(TextArea):
             self.selection,
             self.format_spans.copy(),
             self.typing_styles,
+            self.citations.copy(),
         )
 
     def remember(self) -> None:
@@ -205,6 +253,7 @@ class AlignedTextArea(TextArea):
         if self.autocomplete:
             self.autocomplete.dismiss()
         self.clear_proofreading()
+        self.citations = []
         super().load_text(text)
         self.alignments = ["left"] * self.document.line_count
         self.format_spans = []
@@ -214,10 +263,13 @@ class AlignedTextArea(TextArea):
             self._undo_states.clear()
             self._redo_states.clear()
 
-    def load_chapter(self, text: str, alignments: list[str], format_spans=None) -> None:
+    def load_chapter(
+        self, text: str, alignments: list[str], format_spans=None, citations=None
+    ) -> None:
         self.load_text(text)
         self.alignments = list(alignments)
         self.format_spans = list(format_spans or [])
+        self.citations = list(citations or [])
         self.typing_styles = styles_at(self.format_spans, 0)
         self._normalize_alignments()
         self.layout_changed()
@@ -225,7 +277,6 @@ class AlignedTextArea(TextArea):
     def edit(self, edit):
         if self.autocomplete:
             self.autocomplete.dismiss()
-        self.clear_proofreading()
         if not self._restoring:
             self.remember()
         self._normalize_alignments()
@@ -238,14 +289,17 @@ class AlignedTextArea(TextArea):
             else styles_at(self.format_spans, start)
         )
         spans = replace_spans(self.format_spans, start, end, len(edit.text), selected_style)
+        citations = replace_citations(self.citations, start, end, len(edit.text))
         self._keep_typing = True
         try:
             result = super().edit(edit)
         finally:
             self._keep_typing = False
         self.format_spans = spans
+        self.citations = citations
         self.typing_styles = frozenset(selected_style)
         self._reindex_styles()
+        self.move_proofreading(self.text, start, end, len(edit.text))
         inserted_rows = result.end_location[0] - top
         self.alignments = (
             old
@@ -261,15 +315,17 @@ class AlignedTextArea(TextArea):
     def restore(self, snapshot: Snapshot) -> None:
         if self.autocomplete:
             self.autocomplete.dismiss()
-        self.clear_proofreading()
+        change = changed_range(self.text, snapshot.text)
         self._restoring = True
         self._keep_typing = True
         try:
             super().load_text(snapshot.text)
             self.alignments = snapshot.alignments.copy()
             self.format_spans = snapshot.format_spans.copy()
+            self.citations = snapshot.citations.copy()
             self.typing_styles = snapshot.typing_styles
             self._reindex_styles()
+            self.move_proofreading(self.text, *change)
             self.selection = snapshot.selection
             self.layout_changed()
         finally:
@@ -285,6 +341,33 @@ class AlignedTextArea(TextArea):
         if self._redo_states:
             self._undo_states.append(self.snapshot())
             self.restore(self._redo_states.pop())
+
+    def insert_citation(self, source_id, text, style):
+        if (
+            self.read_only
+            or not isinstance(source_id, str)
+            or not source_id
+            or len(source_id) > 200
+            or not isinstance(style, str)
+            or style not in CITATION_STYLES
+            or not isinstance(text, str)
+            or not 0 < len(text) <= MAX_CITATION
+            or clean_text(text) != text
+        ):
+            raise ValueError("Cannot insert this citation.")
+        position = offset_at(self.text, self.cursor_location)
+        before, after = self.text[:position], self.text[position:]
+        leading = " " if before and not before[-1].isspace() and before[-1] not in '([{"“‘' else ""
+        trailing = (
+            " " if after and not after[0].isspace() and after[0] not in '.,;:!?)]}"”’' else ""
+        )
+        self.insert(
+            leading + text + trailing, self.cursor_location, maintain_selection_offset=False
+        )
+        start = position + len(leading)
+        self.citations.append(CitationSpan(start, start + len(text), source_id, style, text))
+        self.citations.sort(key=lambda span: span.start)
+        self.post_message(self.Changed(self))
 
     def set_alignment(self, alignment: str) -> None:
         if alignment not in ALIGNMENTS:

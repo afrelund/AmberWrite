@@ -11,6 +11,7 @@ dependencies = ["textual>=8.2.8,<8.3", "markdown-it-py>=3,<5", "httpx>=0.28,<1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=1", "ruff"]
+gemini = ["keyring>=25,<26"]
 
 [project.scripts]
 amberbook = "amberbook.__main__:main"

@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
+from .citations import CitationSpan, ZoteroSource, validate_citations, validate_sources
 from .formatting import (
     StyleSpan,
     inline_html,
@@ -58,6 +59,7 @@ class Section:
     id: str = field(default_factory=lambda: uuid4().hex)
     alignments: list[str] = field(default_factory=list)
     format_spans: list[StyleSpan] = field(default_factory=list)
+    citations: list[CitationSpan] = field(default_factory=list)
 
     def __post_init__(self):
         count = len(self.text.split("\n"))
@@ -83,6 +85,7 @@ class Book:
     chapters: list[Chapter] = field(default_factory=lambda: [Chapter()])
     ignored_words: list[str] = field(default_factory=list)
     version: int = 3
+    sources: dict[str, ZoteroSource] = field(default_factory=dict)
 
     @property
     def words(self) -> int:
@@ -109,7 +112,7 @@ class Book:
         chapter = self.chapter_for(chapter_id)
         section = Section(title=title.strip() or f"Subsection {len(chapter.subsections) + 1}")
         chapter.subsections.append(section)
-        self.version = 4
+        self.version = max(4, self.version)
         return section
 
     def delete_section(self, section_id: str) -> None:
@@ -153,13 +156,16 @@ class Book:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Book":
-        if not isinstance(data, dict) or data.get("version") not in (1, 2, 3, 4):
+        if not isinstance(data, dict) or data.get("version") not in (1, 2, 3, 4, 5):
             raise ValueError("Unsupported AMBERWRITE file version.")
         if not isinstance(data.get("title"), str) or not isinstance(data.get("author"), str):
             raise ValueError("Invalid book title or author.")
         chapters = data.get("chapters")
         if not isinstance(chapters, list) or not chapters:
             raise ValueError("Book has no chapters.")
+        sources = validate_sources(data.get("sources", {}))
+        if sources and data["version"] < 5:
+            raise ValueError("Zotero sources require book version 5.")
 
         def parse_section(chapter):
             if not isinstance(chapter, dict) or not all(
@@ -179,12 +185,16 @@ class Book:
             else:
                 text = chapter["text"]
                 spans = validate_spans(chapter.get("format_spans", []), len(text))
+            citations = validate_citations(chapter.get("citations", []), text, sources)
+            if citations and data["version"] < 5:
+                raise ValueError("Linked citations require book version 5.")
             return dict(
                 id=chapter["id"],
                 title=chapter["title"],
                 text=text,
                 alignments=alignments,
                 format_spans=spans,
+                citations=citations,
             )
 
         parsed = []
@@ -209,7 +219,7 @@ class Book:
         ignored = data.get("ignored_words", [])
         if not isinstance(ignored, list) or not all(isinstance(w, str) for w in ignored):
             raise ValueError("Invalid ignored-word list.")
-        return cls(data["title"], data["author"], parsed, ignored, max(3, data["version"]))
+        return cls(data["title"], data["author"], parsed, ignored, max(3, data["version"]), sources)
 
     @classmethod
     def load(cls, path: Path) -> tuple["Book", bool]:
@@ -223,7 +233,16 @@ class Book:
                 raise ValueError(f"Cannot open book or recovery backup: {original}") from original
 
     def save(self, path: Path, *, overwrite: bool = True) -> None:
-        self.version = 4 if self.version >= 4 or any(c.subsections for c in self.chapters) else 3
+        if (
+            self.version >= 5
+            or self.sources
+            or any(section.citations for section in self.iter_sections())
+        ):
+            self.version = 5
+        else:
+            self.version = (
+                4 if self.version >= 4 or any(c.subsections for c in self.chapters) else 3
+            )
         for section in self.iter_sections():
             section.__post_init__()
         path = path.expanduser()
@@ -258,6 +277,13 @@ class Book:
                     and not migration4.exists()
                 ):
                     atomic_write(migration4, previous)
+                migration5 = Path(str(path) + ".pre-v5.bak")
+                if (
+                    self.version == 5
+                    and original.get("version") in (1, 2, 3, 4)
+                    and not migration5.exists()
+                ):
+                    atomic_write(migration5, previous)
             else:
                 if json.loads(previous).get("version") in (1, 2):
                     migration = Path(str(path) + ".pre-v3.bak")
@@ -270,6 +296,13 @@ class Book:
                     and not migration4.exists()
                 ):
                     atomic_write(migration4, raw_previous)
+                migration5 = Path(str(path) + ".pre-v5.bak")
+                if (
+                    self.version == 5
+                    and json.loads(previous).get("version") in (1, 2, 3, 4)
+                    and not migration5.exists()
+                ):
+                    atomic_write(migration5, raw_previous)
                 atomic_write(Path(str(path) + ".bak"), previous)
         atomic_write(
             path,
